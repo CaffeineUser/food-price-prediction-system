@@ -370,3 +370,25 @@ Bukti penutupan: (1) pytest: 110 lulus (52 config, 12 errors, 46 schemas), nol g
 Dampak (baris/seri terdampak): Dokumentasi dan status saja (task-breakdown, implementation-plan, README, CHANGELOG). Tidak ada perubahan versi dependensi, konfigurasi, kontrak, data, atau spesifikasi.
 Versi spesifikasi: tidak ada perubahan.
 ```
+
+### KK-04 — Pendaftaran berkas mentah dan lokasi `data/raw/` — T3.1 (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: KK-04 DIPUTUSKAN pemilik proyek. (1) Berkas raw tetap DATAR di data/raw/ (tanpa subfolder per sumber). (2) `train prepare` read-only secara bawaan; hanya membaca lewat load_raw_manifest()/load_raw_dataset() (sha256 diverifikasi). (3) Berkas baru hanya didaftarkan lewat tindakan eksplisit register_raw_file(). (4) Manifest tetap 22 kolom data-spec §2.4. (5) "Periode sama" = identitas sumber + komoditas + wilayah + tingkat harga + tanggal awal dan akhir aktual. (6) Periode sama dengan sha256 berbeda didaftarkan sebagai `registered_variant` (berkas `{stem}__ambil-{YYYYMMDD_HHMMSS}.csv`, catatan di kolom notes); versi aktif TIDAK dipilih otomatis dan dicatat manusia di DECISIONS.md.
+Menggantikan: task-breakdown T3.1 langkah 1 dan architecture.md §5.1 yang menulis `data/raw/<sumber>/` (sesuai kondisi aktual dan data-spec §2.3 yang berlaku untuk lokasi); frasa KK-04 "dipanggil `train prepare`" pada task-breakdown §13 dan implementation-plan.md diganti oleh butir (2)-(3).
+Alasan: Tujuh berkas dan manifest sudah datar; pendaftaran otomatis di `prepare` berisiko menulis ulang pada setiap jalan ulang (T3.12 menuntut hasil identik). Varian sengaja tidak dipilih mesin karena memilih versi data adalah keputusan manusia (data-spec §2.4).
+Dampak (baris/seri terdampak): Tidak ada perubahan pada 7 berkas raw maupun MANIFEST.csv (diverifikasi: verify_raw_manifest.py PASS 7 berkas; hash manifest sebelum/sesudah sama). Implementasi: src/data_loader.py, tests/unit/test_data_loader.py.
+Catatan: pemilik implementation-plan.md (baris T3.1 dan KK-04) belum diselaraskan; task-breakdown dan architecture sudah. Format lebar hanya terdeteksi; pendaftarannya belum didukung (ditolak dengan pesan jelas) karena tidak ada berkas lebar saat ini. Hanya CSV (bukan XLSX).
+Versi spesifikasi: tidak ada perubahan pada data-specification.md; task-breakdown 0.2.2 -> 0.2.3.
+```
+
+### KK-04 (perluasan) — snapshot beririsan, validasi metadata, dan integritas pendaftaran — T3.1 koreksi (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: KK-04 DIPERLUAS pemilik proyek setelah review independen T3.1. (1) Perbandingan snapshot hanya pada identitas seri yang sama (source_name, commodity, region, price_level). (2) Rentang tanggal aktual identik + sha256 berbeda -> `registered_variant`; rentang berbeda tetapi beririsan -> `registered_overlap`; tidak beririsan (termasuk bersebelahan) -> `registered`. (3) Tidak ada snapshot yang dipilih atau digabung otomatis; `unresolved_variants()` mengelompokkan varian dan overlap (berantai) dan `load_raw_dataset()` menolak anggotanya kecuali `allow_undecided_variant=True`. (4) Registrasi ulang berkas yang sama hanya `already_registered` bila berkas di raw_dir masih ada dan sha256-nya cocok; hilang/berbeda -> DataValidationError tanpa pemulihan atau penimpaan otomatis. (5) Metadata pendaftaran wajib cocok dengan isi CSV (komoditas, wilayah, tingkat_harga, satuan, sumber; seragam satu nilai) dan dengan data/commodity_mapping.csv serta data/region_mapping.csv. (6) Baris manifest divalidasi penuh (22 kolom terisi kecuali notes, sha256 64 heksadesimal, angka bulat, tanggal ISO, method, nama berkas tanpa path); nama berkas tidak boleh memuat pemisah path dan hasil resolve() harus tetap di dalam raw_dir.
+Menggantikan: butir (5) dan (6) pada entri "KK-04 — Pendaftaran berkas mentah dan lokasi data/raw/" (2026-12-12) hanya sejauh butir (5) kini juga mencakup rentang beririsan dan butir (6) kini dua status (variant/overlap); butir (1)-(4) entri itu tetap berlaku. Melengkapi data-specification.md §2.4 (kalimat "Pengambilan ulang"), yang ditambah paragraf snapshot beririsan (data-spec 0.2.1 -> 0.2.2).
+Alasan: Review menunjukkan pengambilan ulang normal (tanggal akhir lebih baru) tidak memenuhi syarat "periode sama" sehingga lolos tanpa tanda dan berisiko menghitung ganda pada penggabungan; metadata yang diketik pemanggil bisa salah label tanpa terdeteksi; registrasi ulang melaporkan "sudah terdaftar" walau berkas raw hilang/rusak; manifest tidak divalidasi per baris sehingga galat mentah bisa muncul.
+Dampak (baris/seri terdampak): Tidak ada perubahan pada 7 berkas raw maupun MANIFEST.csv (7 baris riil tetap lolos validasi baru dan verify_raw_manifest.py PASS; tidak ada overlap pada 7 berkas). Implementasi: src/data_loader.py, tests/unit/test_data_loader.py.
+Catatan: temuan m-3 (hash dan parse dua kali baca), m-4 (retrieved_at tanpa zona waktu, requested start > end), m-5 (pesan BOM), serta observasi O-1..O-7 belum ditangani dan dicatat sebagai pekerjaan tertunda.
+Versi spesifikasi: data-specification.md 0.2.1 -> 0.2.2; task-breakdown 0.2.3 -> 0.2.4.
+```

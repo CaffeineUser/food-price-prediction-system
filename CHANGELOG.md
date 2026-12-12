@@ -14,6 +14,8 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 - **Kontrak tipe (T0.3):** `src/errors.py` (hierarki eksepsi + katalog pesan) dan `src/schemas.py` (dataclass frozen, `ForecastSpec` dengan `train_price_min/max`).
 - **Gradio (T0.4):** smoke test pada Gradio 6.33.0; parameter yang berbeda (`show_copy_button` → `buttons`, `css` ke `launch`) dicatat di `data/DECISIONS.md`; berkas smoke test dibuang.
 - **Fase P0 ditutup (T0.5):** T0.1–T0.5 selesai; 110 tes lulus; `Config.hash()` stabil; empat penanda pytest terdaftar; dependensi langsung terpin persis. KK-01 diputuskan: Python 3.12 (diuji 3.12.4), Gradio 6.33.0.
+- **Ingest (T3.1):** `src/data_loader.py` (`detect_raw_format`, `register_raw_file`, `load_raw_manifest`, `load_raw_dataset`, `unresolved_variants`) dan `tests/unit/test_data_loader.py`. KK-04 diputuskan (raw datar, `prepare` read-only, pendaftaran eksplisit, varian periode sama tidak dipilih otomatis). `data/raw/` dan `MANIFEST.csv` tidak berubah (7 berkas, `verify_raw_manifest.py` PASS). Spesifikasi data tidak berubah.
+- **Ingest (koreksi T3.1):** `registered_overlap` untuk snapshot beririsan (KK-04 diperluas); registrasi ulang memeriksa berkas di disk; metadata dicocokkan dengan isi CSV dan mapping; baris manifest dan nama berkas divalidasi (batas path); cleanup penyalinan hanya menghapus berkas yang dibuat sendiri. data-spec 0.2.2. `data/raw/` dan `MANIFEST.csv` tidak berubah.
 - **Model:** belum ada model yang dilatih.
 
 ### 2026-12-11
