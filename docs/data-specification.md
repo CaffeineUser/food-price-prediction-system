@@ -1,6 +1,6 @@
 # Data Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.1 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
+> **Status:** Spesifikasi v0.2.2 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
 > **Dokumen induk:** `project-overview.md`
 > **Tanggal penyusunan:** 10 Desember 2026 (diperbarui 11 Desember 2026)
 > **Fungsi dokumen:** Kontrak data antara tahap pengumpulan, preprocessing, pelatihan, evaluasi, dan inferensi aplikasi Gradio. Seluruh kode di `src/` harus mengikuti dokumen ini; jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan perubahan (lihat Bagian 12 dan `data/DECISIONS.md`).
@@ -86,6 +86,8 @@ Setiap file raw dicatat di `data/raw/MANIFEST.csv` dan integritasnya diverifikas
 | `notes` | string | Anomali, keterbatasan, catatan missing rows |
 
 **Pengambilan ulang:** jika data periode yang sama diambil lagi dan hash berbeda, simpan sebagai file baru (jangan menimpa), catat perbedaannya, dan tentukan versi mana yang dipakai.
+
+**Snapshot beririsan (KK-04, diperluas 2026-12-12):** perbandingan hanya dilakukan pada identitas seri yang sama (`source_name`, `commodity`, `region`, `price_level`). Rentang tanggal aktual identik dengan hash berbeda berstatus `registered_variant`; rentang berbeda tetapi beririsan berstatus `registered_overlap`; rentang tidak beririsan (termasuk bersebelahan) didaftarkan biasa. Varian dan overlap diberi catatan di `notes`, tidak digabung, dan versi aktifnya ditetapkan manusia (dicatat di `DECISIONS.md`) sebelum dipakai. Metadata pendaftaran wajib cocok dengan isi berkas (`komoditas`, `wilayah`, `tingkat_harga`, `satuan`, `sumber`) dan dengan `commodity_mapping.csv`/`region_mapping.csv`.
 
 ---
 
@@ -555,3 +557,4 @@ Checklist kriteria Gerbang 0:
 | 0.1 | 2026-12-10 | Draf awal berdasarkan `project-overview.md`; seluruh nilai bertanda [USULAN]/[VERIFIKASI] menunggu audit data aktual |
 | 0.2 | 2026-12-11 | Rekonsiliasi Gerbang 0 terhadap kondisi aktual: penetapan `OD-01`–`OD-04` (dengan catatan PENDING verifikasi resmi & lisensi tertulis), struktur aktual `data/raw/*.csv`, perluasan skema `MANIFEST.csv`, pemetaan terpisah Kementan vs PIHPS BI, serta pembaruan `V18` dan `data_spec_config.yaml` |
 | 0.2.1 | 2026-12-11 | Pencatatan keputusan pemilik proyek (11 Desember 2026): pengecualian penggunaan terbatas eksperimen akademik lokal (`APPROVED BY PROJECT OWNER`), pemisahan status Gerbang 0 (`NOT VERIFIED` pada lisensi formal & sinkronisasi Kementan–Bapanas), proteksi `.gitignore`, serta status `SIAP EDA DENGAN PEMBATASAN` |
+| 0.2.2 | 2026-12-12 | Penambahan aturan snapshot beririsan (`registered_overlap`) dan validasi metadata pendaftaran terhadap isi berkas dan mapping pada §2.4 (perluasan KK-04; lihat `DECISIONS.md`). Tidak ada perubahan skema manifest 22 kolom maupun cakupan data |

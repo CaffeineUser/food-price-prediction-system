@@ -342,7 +342,7 @@ Ketentuan `train_price_min/max` (acuan: ml-spec v0.2.1 §6.2, §6.4, §11):
 ### 5.1 Alur data end-to-end
 
 ```text
- Sumber ──► [data_loader] ──► data/raw/<sumber>/*.csv|xlsx + MANIFEST.csv      Lapisan 0 (immutable)
+ Sumber ──► [data_loader] ──► data/raw/*.csv + MANIFEST.csv (datar; KK-04)      Lapisan 0 (immutable)
                                     │
                                     ▼
                            [preprocessing]  langkah 1–13

@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.1 (direkonsiliasi terhadap kondisi aktual pada 2026-12-11: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; fase P0 `src/`/`venv`, preprocessing produksi `T3.1`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
+> **Status:** v0.2.4 (direkonsiliasi terhadap kondisi aktual pada 2026-12-11: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; fase P0 `src/`/`venv`, preprocessing produksi `T3.1`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2), `ml-specification.md` (v0.1), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -424,27 +424,27 @@ JALUR PARALEL:
 
 # FASE P3 — Pengumpulan, Preprocessing, dan Validasi Data (Gerbang 1)
 
-**Tujuan:** menghasilkan Lapisan 1 (`prices_long_clean.csv`) yang bersih dengan kalender harian penuh dan laporan kualitas per seri. **Rujukan:** data-spec §4–§9, §13; requirements F-01, F-02. **Dimulai setelah Gerbang 0 lulus.** **Usaha:** 20 jam.
+**Tujuan:** menghasilkan Lapisan 1 (`prices_long_clean.csv`) yang bersih dengan kalender harian penuh dan laporan kualitas per seri. **Rujukan:** data-spec §4–§9, §13; requirements F-01, F-02. **Prasyarat mulai (OML-08, ml-spec v0.2.1 §0 butir 2 & §17; `data/DECISIONS.md` Bagian 4):** P3 **tidak menunggu Gerbang 0 `PASS`**. Ingest, preprocessing, dan pengembangan pipeline **lokal** (eksperimen akademik) boleh dimulai berdasarkan persetujuan pemilik proyek OML-08 walau Gerbang 0 formal masih `PARTIAL / PENDING`. Persetujuan ini adalah pengecualian pengelolaan risiko: Gerbang 0 formal **tetap tidak lulus** (lisensi formal dan sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; T1.7 tidak dicentang), serta larangan publikasi/distribusi `data/raw/`, `data/processed/`, `data/reports/`, dan `models/`/`*.joblib` tetap berlaku. **Gerbang 1 (T3.12) tetap wajib `PASS` untuk setiap komoditas/seri sebelum pemodelan memakai data riil**; OML-08 tidak menggantikan atau melonggarkan Gerbang 1. **Usaha:** 20 jam.
 
 ## E3.1 — Ingest
 
 ### T3.1 — `data_loader.py` dan pendaftaran berkas mentah
-- [ ] **T3.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 | **Paralel:** Ya (dengan T3.2)
+- [x] **T3.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 *(status formal `PARTIAL / PENDING`; tidak menghalangi pekerjaan lokal berdasarkan OML-08, bukan kelulusan Gerbang 0)* | **Paralel:** Ya (dengan T3.2)
 - **Tujuan:** Mendaftarkan berkas mentah tanpa mengubah isinya dan mendukung impor manual (FR-DAT-001–003, FR-DAT-009).
 - **Langkah:**
-  1. `register_raw_file()` (**[KONFIRMASI KK-04]**): salin/daftarkan berkas ke `data/raw/<sumber>/` dengan konvensi nama, hitung `sha256` dan `row_count`, tambahkan baris `MANIFEST.csv` (kolom data-spec §2.4); jangan menimpa berkas; hash berbeda untuk periode sama → berkas baru + catatan.
+  1. `register_raw_file()` (**KK-04 diputuskan 2026-12-12**, lihat `DECISIONS.md`): daftarkan berkas format panjang ke `data/raw/` **(datar, tanpa subfolder sumber)**: hitung `sha256` (dari byte), `row_count`, `valid_obs_count` (definisi sama dengan `verify_raw_manifest.py`), salin dengan mode eksklusif `"xb"` (berkas yang sudah di `data/raw/` hanya dicatat), tambahkan baris `MANIFEST.csv` 22 kolom (data-spec §2.4) secara append-only dan atomik; jangan menimpa berkas; pada seri yang sama (sumber, komoditas, wilayah, tingkat harga): rentang aktual identik dengan hash berbeda → `registered_variant`, rentang berbeda tetapi beririsan → `registered_overlap`, tidak beririsan → `registered` (varian/overlap dari luar `data/raw/` dinamai `{stem}__ambil-{YYYYMMDD_HHMMSS}.csv` + catatan; versi aktif **tidak** dipilih dan tidak ada berkas digabung; `unresolved_variants()` mengenali kelompoknya); metadata wajib cocok dengan isi CSV dan mapping; berkas yang sama didaftarkan ulang → `already_registered` hanya bila berkas di disk masih ada dan hash-nya sama (tidak menulis apa pun; hilang/rusak → galat tanpa pemulihan otomatis). Pendaftaran hanya lewat tindakan eksplisit; `train prepare` bersifat read-only secara bawaan (`load_raw_manifest()`, `load_raw_dataset()` memverifikasi sha256).
   2. Deteksi format lebar/panjang; tolak format tak dikenal dengan pesan jelas.
   3. Pengambilan otomatis hanya bila diizinkan (hasil T1.2).
 - **Target:** `src/data_loader.py`, `data/raw/MANIFEST.csv`
 - **Output:** Modul ingest offline.
 - **DoD:**
-  - [ ] Isi berkas mentah tidak pernah diubah; tidak ada penimpaan
-  - [ ] Modul tidak diimpor dari `app.py`/`service.py` (DR-01)
+  - [x] Isi berkas mentah tidak pernah diubah; tidak ada penimpaan *(tes `tests/unit/test_data_loader.py`: mode `"xb"`, bentrok nama ditolak, manifest lama utuh saat gagal)*
+  - [x] Modul tidak diimpor dari `app.py`/`service.py` (DR-01) *(belum ada `app.py`/`service.py`; tidak ada modul `src/` yang mengimpor `data_loader`; tes arsitektur otomatis menyusul di fase yang membuatnya)*
 
 ## E3.2 — Preprocessing (fungsi murni, urutan tetap)
 
 ### T3.2 — Preprocessing A: muat, normalisasi, parse tanggal
-- [ ] **T3.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 | **Paralel:** Ya (dengan T3.1)
+- [ ] **T3.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 *(status formal `PARTIAL / PENDING`; tidak menghalangi pekerjaan lokal berdasarkan OML-08, bukan kelulusan Gerbang 0)* | **Paralel:** Ya (dengan T3.1)
 - **Tujuan:** Langkah 1–4 data-spec §9.
 - **Langkah:** Muat `dtype=str`; normalisasi nama kolom dan teks (strip, spasi non-breaking, huruf); parse tanggal dengan **format eksplisit** dan tabel bulan Indonesia (Jan…Des, Agu/Agt, Okt); tanggal gagal parse atau tanggal masa depan relatif `retrieved_at` → BLOCK (bukan `NaT` dibuang diam-diam).
 - **Target:** `src/preprocessing.py`
@@ -548,7 +548,7 @@ JALUR PARALEL:
 
 ### T3.12 — **[GERBANG 1]** Validasi kualitas data
 - [ ] **T3.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.8, T3.9, T3.10, T3.11 | **Paralel:** Tidak
-- **Tujuan:** Gerbang kualitas sebelum fitur dan model.
+- **Tujuan:** Gerbang kualitas sebelum fitur dan model. `PASS` wajib **per komoditas/seri** sebelum pemodelan memakai data riil; persetujuan OML-08 tidak menggantikannya.
 - **Langkah:** Periksa checklist Gerbang 1 (data-spec §13); jalankan `train prepare` ulang dari raw; konfirmasi `gate_status = PASS` per seri yang dilanjutkan.
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
 - **Output:** Keputusan Gerbang 1.
@@ -1196,7 +1196,7 @@ Daftar OD/OML/OA/RD lengkap ada di dokumen spesifikasi. Berikut yang **menghamba
 | KK-01 | Versi Python dan Gradio yang dipin | **DIPUTUSKAN:** Python 3.12 (diuji 3.12.4), Gradio 6.33.0; diverifikasi smoke test T0.4 (`data/DECISIONS.md` §6) | T0.1, T0.4 | Akhir P0 |
 | KK-02 | Tindakan bila data harian tidak memadai | Persempit komoditas/wilayah dulu; revisi frekuensi/horizon hanya bila tak ada pilihan lain (keputusan manusia) | T1.6, T1.7 | Akhir H2 |
 | KK-03 | Menyetujui `ForecastSpec` (OA-01) | **DISETUJUI** (ml-spec v0.2; field `train_price_min/max` di v0.2.1; `data/DECISIONS.md` §4) | T2.5, T2.13, T9.7 | P2 |
-| KK-04 | Bentuk antarmuka pendaftaran berkas mentah / unduhan manual | `register_raw_file()` yang dipanggil `train prepare` | T3.1 | Awal P3 |
+| KK-04 | Bentuk antarmuka pendaftaran berkas mentah / unduhan manual | **DIPUTUSKAN 2026-12-12:** `register_raw_file()` dipanggil lewat tindakan eksplisit (bukan otomatis oleh `train prepare`, yang read-only secara bawaan); lokasi raw datar di `data/raw/`; **diperluas 2026-12-12:** status `registered_overlap` untuk snapshot beririsan dan validasi metadata terhadap isi berkas/mapping | T3.1 | Selesai |
 | KK-05 | Konfigurasi CV (`K`, panjang blok) bila data pendek | Tetapkan setelah panjang data diketahui dan **sebelum** melihat hasil; turunkan `K` ke 3 bila perlu | T5.7 | Awal P5 |
 | KK-06 | Kebijakan artefak akhir (OML-03) | `refit_scope="all"` dengan `metrics_source` jujur | T6.5 | P6 |
 | KK-07 | Cakupan komoditas bila hanya tersedia 2 minggu | Kurangi ke 1–2 komoditas (Bagian 14) | seluruh P3, P5, P6 | Sebelum P1 selesai |
@@ -1278,3 +1278,6 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.1 | 2026-12-11 | Draf awal berdasarkan seluruh dokumen proyek v0.1. **Belum ada task dikerjakan.** Estimasi dan rekomendasi KK-xx menunggu konfirmasi |
 | 0.2 | 2026-12-11 | Rekonsiliasi status aktual fase P1 (`T1.1`–`T1.6` selesai dengan `MANIFEST.csv`, mapping CSV, `DECISIONS.md`, `data_spec_config.yaml`, proteksi anti-timpa, & pemeriksaan kepatuhan; `T1.7` Gerbang 0 berstatus `PENDING` izin tertulis & verifikasi sinkronisasi di `docs/gate-0-readiness-report.md`), penyelarasan lokasi keluaran EDA di `T3.10`, dan perapian `T8.4` |
 | 0.2.1 | 2026-12-11 | Pencatatan penyelesaian `T3.10` (EDA & pemeriksaan manual sesuai `docs/eda-plan.md` di bawah otorisasi terbatas Gerbang 0: `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, `data/reports/eda/metrics/`, dan verifikasi `sha256` pra/pasca EDA) |
+| 0.2.2 | 2026-12-12 | Penyelarasan prasyarat Fase P3 dengan OML-08 (ml-spec v0.2.1, `DECISIONS.md` Bagian 4): kalimat "dimulai setelah Gerbang 0 lulus" diganti; `T3.1` dan `T3.2` memberi catatan bahwa dependensi `T1.7` berstatus `PARTIAL / PENDING` tidak menghalangi pekerjaan lokal; `T3.12` menegaskan Gerbang 1 wajib `PASS` per komoditas sebelum pemodelan data riil. Status `T1.7` dan Gerbang 0 formal tidak berubah; urutan dan dependensi lain tidak diubah |
+| 0.2.3 | 2026-12-12 | Penyelesaian `T3.1` (`src/data_loader.py`, tes unit); KK-04 diputuskan (lokasi raw datar, `train prepare` read-only secara bawaan, pendaftaran eksplisit); teks `T3.1` dikoreksi dari `data/raw/<sumber>/` menjadi `data/raw/` datar |
+| 0.2.4 | 2026-12-12 | Perbaikan korektif `T3.1` setelah review independen: `registered_overlap`, pengecekan disk pada registrasi ulang, validasi metadata terhadap isi CSV dan mapping, validasi baris manifest dan batas path; perluasan KK-04 dicatat di `DECISIONS.md`. T3.1 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
