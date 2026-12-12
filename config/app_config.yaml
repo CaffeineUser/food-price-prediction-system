@@ -1,0 +1,18 @@
+# Konfigurasi aplikasi — Food Price Prediction System
+# Disalin apa adanya dari docs/architecture.md §11 [USULAN].
+
+paths:
+  models_dir: models
+  history_csv: data/processed/prices_long_clean.csv
+  log_dir: logs
+ui:
+  language: id
+  plot_history_days: 90
+  show_horizon_metrics: true
+  launch: {server_name: 127.0.0.1, server_port: 7860, share: false}
+  queue: {default_concurrency_limit: 2}
+runtime:
+  timezone: Asia/Jakarta
+  rf_predict_n_jobs: 1
+attribution:
+  source_text: "Data: Database Non Komoditas Kementerian Pertanian RI (Sumber tercantum: Badan Pangan Nasional — Panel Harga Pangan)"

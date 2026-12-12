@@ -1,0 +1,22 @@
+# Proteksi dataset dan artefak model sesuai keputusan pemilik proyek (2026-12-11)
+# Dataset mentah, data hasil preprocessing, dan artefak model tidak boleh masuk ke repositori publik.
+# Catatan: pola "data/raw/*" (bukan "data/raw/") dipakai agar pengecualian MANIFEST.csv bekerja;
+# Git tidak dapat meng-include ulang berkas di dalam direktori yang diabaikan seluruhnya.
+data/raw/*
+!data/raw/MANIFEST.csv
+data/processed/
+models/
+*.joblib
+
+# Keluaran turunan (EDA, audit, laporan kualitas) dari data yang lisensi redistribusinya NOT VERIFIED
+data/reports/
+
+# Log lokal dan artefak sementara lingkungan pengembangan
+logs/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/

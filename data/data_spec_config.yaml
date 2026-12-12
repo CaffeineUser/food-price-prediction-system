@@ -1,0 +1,43 @@
+# Konfigurasi Spesifikasi Data — Food Price Prediction System
+# Mengacu pada docs/data-specification.md (v0.2) dan keputusan OD-01 s.d. OD-04 di data/DECISIONS.md
+
+data_spec_version: "0.2"
+
+scope:
+  primary_source_candidate: kementan_panel
+  comparison_source_descriptive: pihps_bi
+  region_id: sumut
+  region_name: Sumatera Utara
+  price_level: konsumen_eceran
+  unit: kg
+  commodities:
+    - beras_medium
+    - cabai_merah_keriting
+    - telur_ayam_ras
+
+price_level: konsumen_eceran
+frequency: D
+ffill_limit_days: 3
+max_gap_days_before_segment: 7
+min_segment_days: 60
+
+gate:
+  min_calendar_days: 365
+  max_pct_missing_raw: 0.15
+  max_calendar_gap_days: 14
+  max_pct_imputed: 0.10
+  min_train_rows: 200
+  min_test_rows: 60
+
+inference:
+  min_history_days: 30
+  nan_tolerance_in_window: 0
+  max_staleness_days_warn: 7
+  max_staleness_days_block: 30
+
+outlier:
+  daily_change_flag_pct: 0.50
+  constant_streak_warn_days: 30
+  plausible_bounds_median_ratio:
+    min_ratio: 0.20
+    max_ratio: 5.00

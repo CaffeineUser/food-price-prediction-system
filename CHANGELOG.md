@@ -1,0 +1,20 @@
+# CHANGELOG — Food Price Prediction System
+
+Log perubahan **data, spesifikasi, model, dan lingkungan** (AC-F14.4). Keputusan teknis dan tata kelola dicatat terpisah di [`data/DECISIONS.md`](data/DECISIONS.md); berkas ini merangkum perubahan yang terlihat pada keluaran proyek.
+
+Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut versi spesifikasi (`ml-spec`, `data-spec`) dan, bila ada, `series_id`.
+
+## [Belum dirilis]
+
+### 2026-12-12
+- **Lingkungan (T0.1):** struktur direktori fondasi dibuat; `requirements.txt` dipin (lihat README untuk versi Python/pustaka); `pytest.ini` dengan penanda `leakage`, `unit`, `integration`, `architecture`.
+- **Spesifikasi:** `docs/ml-specification.md` v0.2.1 (kontrak `ForecastSpec` dengan `train_price_min/max`, `MAE_macro`, T06, alarm leakage); keputusan OML-08 (persetujuan pemilik proyek untuk eksperimen akademik lokal; bukan kelulusan Gerbang 0 formal).
+- **Data:** tidak ada perubahan pada `data/raw/` (7 berkas, `verify_raw_manifest.py` PASS). Perbaikan format `data/commodity_mapping.csv` dan `data/region_mapping.csv` (kutip pada kolom `notes`; nilai tidak berubah).
+- **Konfigurasi (T0.2):** `config/ml_config.yaml`, `config/app_config.yaml`, dan `src/config.py` (`load_config()`, `Config.hash()`); nilai ambang tidak berubah.
+- **Kontrak tipe (T0.3):** `src/errors.py` (hierarki eksepsi + katalog pesan) dan `src/schemas.py` (dataclass frozen, `ForecastSpec` dengan `train_price_min/max`).
+- **Gradio (T0.4):** smoke test pada Gradio 6.33.0; parameter yang berbeda (`show_copy_button` → `buttons`, `css` ke `launch`) dicatat di `data/DECISIONS.md`; berkas smoke test dibuang.
+- **Fase P0 ditutup (T0.5):** T0.1–T0.5 selesai; 110 tes lulus; `Config.hash()` stabil; empat penanda pytest terdaftar; dependensi langsung terpin persis. KK-01 diputuskan: Python 3.12 (diuji 3.12.4), Gradio 6.33.0.
+- **Model:** belum ada model yang dilatih.
+
+### 2026-12-11
+- Akuisisi 7 dataset mentah (Sumber A Kementan, Sumber B PIHPS BI) dan `data/raw/MANIFEST.csv`; EDA (`docs/eda-report.md`); spesifikasi data v0.2.1 dan ML v0.1 → v0.2.

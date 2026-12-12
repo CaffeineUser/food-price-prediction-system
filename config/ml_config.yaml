@@ -1,0 +1,66 @@
+# Konfigurasi pemodelan — Food Price Prediction System
+# Disalin apa adanya dari docs/ml-specification.md v0.2.1 §13 [USULAN].
+# Semua ambang berada di sini (NFR-MNT-002). Ubah hanya sebelum Langkah 8 (penguncian) dan catat di data/DECISIONS.md.
+
+ml_spec_version: "0.2.1"
+seed: 42
+horizon: 7
+strategy: recursive_one_step
+target_mode_candidates: [level, diff_lag1]     # diff_lag1 hanya untuk RF/GB
+features: [lag_1, lag_7, lag_14, lag_30, rolling_mean_7, rolling_mean_14,
+           rolling_std_7, day_of_week, month]  # katalog penuh; subset per model via ablasi
+max_lookback_days: 30
+min_history_days: 30
+
+missing:
+  ffill_limit_days: 3              # per celah (celah > 3 hari tidak diisi sama sekali)
+  nan_tolerance_in_window: 0
+  exclude_imputed_targets: true    # label latih (juga dibaca oleh eval.exclude_imputed_targets)
+
+split:
+  train_end: "2026-01-30"
+  val_end:   "2026-07-06"
+  test_end:  "2026-12-10"
+  test_frac: 0.15                  # dipakai hanya untuk verifikasi (Bagian 7.2)
+  val_frac: 0.15
+  min_test_days: 66                # = 60 origin + 6
+  min_val_days: 36                 # = 30 origin + 6
+  origin_step_days: 1
+
+cv:
+  folds: 4
+  block_days: 60                   # 54 origin per lipatan
+
+ablation:
+  E1_adopt_if_mae_leq: 0.98        # relatif terhadap B0 (lebih baik > 2%)
+  E2_E3_drop_if_mae_leq: 1.02      # relatif terhadap B1 (tidak lebih buruk > 2%)
+
+eval:
+  exclude_imputed_targets: true
+  report_sensitivity_with_imputed: true
+  mape_eps: 1.0
+  bootstrap: {enabled: true, block_len: 10, n_boot: 2000, seed: 42}
+
+selection:
+  beats_naive_min_skill: 0.05
+  worse_than_naive_max_skill: -0.05
+  cv_folds: 4
+  cv_min_win_rate: 0.75
+  horizon_tolerance_vs_naive: 1.10
+  tie_band_rel: 0.02
+  tie_order: [LinearRegression, RandomForest, GradientBoosting]
+
+models:
+  random_forest:
+    fixed: {n_estimators: 300, bootstrap: true, n_jobs: -1}
+    grid: {max_depth: [6, 10, null], min_samples_leaf: [1, 3, 5], max_features: [1.0, 0.5]}
+  gradient_boosting:
+    fixed: {loss: squared_error, subsample: 0.8, min_samples_leaf: 5}
+    grid: {n_estimators: [200, 400], learning_rate: [0.03, 0.1], max_depth: [2, 3, 4]}
+
+forecast_guards:
+  reject_nonpositive: true
+  suspicious_daily_change_pct: 0.50
+
+leakage_alarm:                     # heuristik pemicu investigasi, bukan bukti leakage dan bukan batas teoretis
+  h1_skill_vs_naive_gt: 0.25

@@ -1,0 +1,372 @@
+# Log Keputusan Data dan Tata Kelola — Food Price Prediction System
+
+> **Dokumen acuan:** `docs/data-specification.md`, `docs/requirements.md`, `docs/data-sources.md`  
+> **Tanggal dibuat:** 2026-12-11 · **Diperbarui:** 2026-12-12 (Finalisasi ML Specification v0.2: OD-06, OD-07, OML-02, OA-01 dan keputusan terkait)  
+> **Kebijakan perubahan:** Setiap keputusan atau perubahan ambang, definisi komoditas, wilayah, atau aturan pembersihan dicatat secara kronologis dengan alasan dan dampaknya sebelum melihat hasil evaluasi model.
+
+---
+
+## 1. Ringkasan Status Keputusan Terbuka (`OD-01` – `OD-10`) & Status Gerbang 0
+
+### 1.1 Pemisahan Status Verifikasi Gerbang 0 (Per 2026-12-11)
+
+| Aspek Pemeriksaan Gerbang 0 | Status | Keterangan |
+|---|---|---|
+| **Pemilihan sumber** | **`APPROVED`** | Kandidat sumber utama: Panel Harga Pangan Harian Kementan (`datanonkom.pertanian.go.id`). Pembanding deskriptif terpisah: PIHPS Bank Indonesia (`www.bi.go.id/hargapangan`). |
+| **Ketersediaan unduhan dataset** | **`PASS`** | Seluruh 7 dataset (3 Kementan + 4 PIHPS BI) tersedia di `data/raw/`, harian/hari kerja sesuai sumber, terverifikasi SHA-256 pada `data/raw/MANIFEST.csv`. |
+| **Persetujuan penggunaan internal proyek** | **`APPROVED BY PROJECT OWNER`** | Disetujui pemilik proyek pada **11 Desember 2026** khusus untuk **eksperimen akademik lokal** (keputusan pengelolaan risiko, **bukan** izin formal penyedia data). |
+| **Lisensi formal dan izin redistribusi** | **`NOT VERIFIED`** | Tidak ditemukan *Terms of Use* / lisensi terbuka tertulis pada Kementan; PIHPS BI mencantumkan `"Hak Cipta © 2022 PIHPS Nasional - Semua Hak Dilindungi"`. Status formal tetap `PENDING` / belum terverifikasi. |
+| **Hubungan dan sinkronisasi Kementan–Bapanas** | **`NOT VERIFIED`** | Tidak ada bukti dokumentasi atau uji silang langsung yang membuktikan sinkronisasi/kesetaraan data `datanonkom.pertanian.go.id` terhadap `panelharga.badanpangan.go.id`. |
+
+**Status Gerbang 0 & Kesiapan EDA:** Gerbang 0 formal **belum PASS sepenuhnya** karena dua butir formal masih berstatus `NOT VERIFIED` (`PENDING`). Berdasarkan **pengecualian penggunaan terbatas** yang disetujui pemilik proyek pada **11 Desember 2026**, proyek berstatus **`SIAP EDA DENGAN PEMBATASAN`** — EDA **hanya diizinkan dalam ruang lingkup eksperimen akademik lokal**.
+
+### 1.2 Ringkasan Keputusan Terbuka (`OD-01` – `OD-10`)
+
+| ID | Topik Keputusan | Nilai Ditetapkan / Rujukan | Status | Catatan Verifikasi |
+|---|---|---|---|---|
+| **OD-01** | Sumber utama, sumber pembanding, metode akses, & otorisasi terbatas | **Sumber utama eksperimen:** Panel Harga Pangan Harian Kementan (`datanonkom.pertanian.go.id`).<br>**Pembanding deskriptif:** PIHPS Bank Indonesia (`www.bi.go.id/hargapangan`). | **Pemilihan: `APPROVED` · Penggunaan lokal: `APPROVED BY PROJECT OWNER` (2026-12-11) · Lisensi formal & sinkronisasi Kementan–Bapanas: `NOT VERIFIED` (`PENDING`)** | Pengelolaan risiko disetujui pemilik proyek untuk eksperimen akademik lokal. Atribusi wajib dicantumkan; dilarang redistribusi/komit publik; dilarang klaim sinkronisasi Bapanas tanpa bukti. |
+| **OD-02** | Cakupan wilayah | **Provinsi Sumatera Utara** (`sumut`) | **DITETAPKAN** | Sesuai ketetapan proyek (`wilayah=12` di Kementan; `province_id=2` di PIHPS BI). Evaluasi kelayakan Gerbang 1 per seri diselesaikan di Tahap 3. |
+| **OD-03** | Tingkat harga dan satuan | **Tingkat harga Konsumen** (`konsumen_eceran`), satuan **Rp/kg** (`kg`) | **DITETAPKAN** | Sumber A memakai `level=3` (`Konsumen`, `Rp/kg`). Sumber B (`Konsumen (Pasar Tradisional)`, `Rp/kg`) hanya untuk pembandingan deskriptif dan tidak digabung. |
+| **OD-04** | Daftar komoditas & pemetaan nomenklatur | **Beras Medium**, **Cabai Merah Keriting**, **Telur Ayam Ras** (Sumber A) | **DITETAPKAN** | Varian cabai dikunci ke `Cabai Merah Keriting`. Dipetakan terpisah di `data/commodity_mapping.csv`; komoditas PIHPS BI (`Medium I/II`, `Telur Ayam Ras Segar`, `Cabai Merah Keriting` pasar tradisional) **tidak** dianggap identik. |
+| **OD-05** | Ambang usia data (*staleness*) | Usulan awal: peringatan > 7 hari, blokir > 30 hari | **PENDING** (Tahap 3) | Nilai awal dimuat di `data/data_spec_config.yaml`; dikunci pada Tahap 3. |
+| **OD-06** | Penanganan tanggal hilang & toleransi jendela fitur | `ffill(limit=3)` kausal per celah, `nan_tolerance_in_window=0` | **DITETAPKAN** (2026-12-12; `ml-specification.md` v0.2 §4.3) | Berdasarkan EDA atas 4 tanggal libur hilang (lihat catatan rinci di bawah). |
+| **OD-07** | Tanggal batas split kronologis (`train_end`, `val_end`, `test_end`) | `2026-01-30` / `2026-07-06` / `2026-12-10` (731 / 157 / 157 hari) | **DITETAPKAN** (2026-12-12; `ml-specification.md` v0.2 §7.3) | Ditetapkan sebelum model pertama dilatih; diverifikasi ulang pada Langkah 2 (Gerbang 2). |
+| **OD-08** | Unit model | Usulan awal: satu model per `series_id` (`komoditas × wilayah × tingkat_harga`) | **PENDING** (Tahap 3) | Mengikuti penetapan tunggal wilayah `sumut` dan tingkat `konsumen_eceran`. |
+| **OD-09** | Kebijakan ketidakcocokan versi pustaka | Usulan awal: peringatan (`W-LIB-VERSION`) | **PENDING** (Tahap 6/7) | — |
+| **OD-10** | Sumber riwayat inferensi | Usulan awal: `data/processed/prices_long_clean.csv` | **PENDING** (Tahap 7) | — |
+
+---
+
+## 2. Catatan Keputusan Rinci (Format `data-specification.md` §12)
+
+### OD-01 — Sumber Data Utama, Sumber Pembanding, Identitas Portal, dan Status Verifikasi
+
+```text
+[2026-12-11] Keputusan: OD-01 — Menetapkan Panel Harga Pangan Harian Kementan (datanonkom.pertanian.go.id) sebagai kandidat sumber utama dan PIHPS Nasional Bank Indonesia (www.bi.go.id/hargapangan) sebagai sumber pembanding deskriptif, dengan status PENDING pada verifikasi kesetaraan resmi Bapanas serta ketentuan penggunaan/lisensi tertulis.
+Alasan:
+  1. Pemeriksaan langsung pada portal resmi Bapanas (https://panelharga.badanpangan.go.id/data/) menunjukkan antarmuka dilindungi Google reCAPTCHA dan API backend (api-panelhargav2.badanpangan.go.id) mengembalikan HTTP 401 Unauthorized (Invalid or missing API key) serta endpoint ekspor memerlukan token login. Portal data.badanpangan.go.id hanya menyajikan agregasi bulanan dan juga dilindungi reCAPTCHA. Portal data.go.id mengembalikan 404 pada API CKAN dan tidak memiliki arsip harian Sumatera Utara. Portal daerah hargapangan.sumutprov.go.id (siharapanku gagal DNS) mengembalikan nilai 0 pada agregat provinsi.
+  2. Verifikasi faktual Sumber A (Kementan):
+     - Nama portal: Database Non Komoditas — Halaman "Panel Harga Pangan Harian (Badan Pangan Nasional)" (menu Data Ekonomi > Data Harga > Panel Harga — BAPANAS).
+     - Pemilik portal: Kementerian Pertanian Republik Indonesia (tertera pada header beranda dan footer "© 2026 Database Non Komoditas").
+     - Asal data yang tercantum di halaman: "Harga pangan strategis tingkat produsen, grosir, dan konsumen per provinsi dari panel harga Badan Pangan Nasional" dan "Sumber: Badan Pangan Nasional (Panel Harga Pangan)."
+     - URL sebenarnya: https://datanonkom.pertanian.go.id/master/harga/panel?periode=harian (portal beranda: https://datanonkom.pertanian.go.id/).
+     - Metode akses aktual: pengunduhan tabel HTML publik pada URL tersebut (hanya mengakses jalur yang diizinkan oleh robots.txt `Allow: /`; jalur `/export` yang memerlukan login dan dilarang `Disallow: /*/export` tidak diakses).
+  3. Verifikasi faktual Sumber B (PIHPS BI — hanya pembanding deskriptif):
+     - Nama portal: PIHPS — Pusat Informasi Harga Pangan Strategis Nasional.
+     - Pemilik portal & asal data: Bank Indonesia (terverifikasi pada domain www.bi.go.id/hargapangan dan halaman FAQ yang menyatakan Survei Harga Pangan Harian Pasar Tradisional diselenggarakan oleh Bank Indonesia pada 82 kota/kabupaten sampel IHK BPS).
+     - URL sebenarnya: https://www.bi.go.id/hargapangan/TabelHarga/PasarTradisionalDaerah, endpoint JSON https://www.bi.go.id/hargapangan/WebSite/TabelHarga/GetGridDataDaerah, dan FAQ https://www.bi.go.id/hargapangan/Informasi/FAQ.
+     - Keterbatasan struktural: hanya terbit pada hari kerja (Senin–Jumat), sehingga kehilangan kalender 28,68% (> batas 15% Gerbang 1). PIHPS hanya dipakai sebagai pembanding deskriptif dan bukan ground truth bagi Sumber A.
+  4. Hal yang BELUM dapat diverifikasi dan ditandai PENDING:
+     - Hubungan kelembagaan resmi & mekanisme sinkronisasi (apakah datanonkom.pertanian.go.id merupakan mirror resmi real-time dari panelharga.badanpangan.go.id atau salinan periodik dengan potensi jeda pembaruan) belum dapat dibuktikan karena tidak ada dokumen SLA/MoU/metodologi di portal Kementan dan portal Bapanas asli tidak dapat diuji silang secara otomatis akibat reCAPTCHA/API 401.
+     - Ketentuan penggunaan / lisensi tertulis: portal Kementan tidak menyediakan halaman Terms of Use atau lisensi data terbuka (hanya teks "Akses Terbuka" dan "© 2026 Database Non Komoditas"), sedangkan portal PIHPS BI mencantumkan "Hak Cipta © 2022 PIHPS Nasional - Semua Hak Dilindungi" tanpa dokumen syarat penggunaan/lisensi terbuka (URL ketentuan umum bi.go.id yang diuji mengembalikan 404). Oleh karena itu, izin redistribusi ulang data mentah dan izin resmi pengambilan otomatis belum terkonfirmasi.
+Dampak (baris/seri terdampak): Seluruh 3 seri target (kementan_panel_sumut_*.csv) dan 4 seri pembanding (pihps_bi_sumut_*.csv). Status formal lisensi dan sinkronisasi Kementan-Bapanas tetap NOT VERIFIED (PENDING).
+Versi spesifikasi: data-specification.md 0.1 -> 0.2
+```
+
+---
+
+### Keputusan Pemilik Proyek (2026-12-11) — Otorisasi Penggunaan Terbatas & Pengelolaan Risiko
+
+```text
+[2026-12-11] Keputusan: Otorisasi Pemilik Proyek (Pengecualian Penggunaan Terbatas Pra-EDA) — Menyetujui penggunaan dataset Panel Harga Pangan Harian Kementan secara terbatas untuk eksperimen akademik lokal pada proyek Food Price Prediction System, tanpa mengubah status NOT VERIFIED pada lisensi formal dan hubungan sinkronisasi Kementan-Bapanas.
+Alasan:
+  1. Pemilik proyek telah meninjau hasil pemeriksaan Gerbang 0 (termasuk ketiadaan Terms of Use/lisensi tertulis dan ketidakmungkinan verifikasi otomatis terhadap panelharga.badanpangan.go.id akibat reCAPTCHA & HTTP 401) dan memberikan persetujuan pengelolaan risiko agar tahap EDA dapat berjalan dalam ruang lingkup akademik lokal yang terkendali.
+  2. Keputusan ini secara tegas merupakan persetujuan pengelolaan risiko oleh pemilik proyek (`APPROVED BY PROJECT OWNER`), BUKAN izin formal maupun lisensi redistribusi dari penyedia data.
+Ketentuan mengikat yang ditetapkan pemilik proyek:
+  - Dataset mentah hanya digunakan dalam lingkungan pengembangan dan analisis lokal.
+  - Dataset mentah tidak boleh dipublikasikan atau didistribusikan ulang.
+  - Dataset mentah (`data/raw/`), data hasil preprocessing (`data/processed/`), dan model artifacts (`models/`, `*.joblib`) tidak boleh dimasukkan ke repositori publik (diterapkan di `.gitignore`).
+  - Atribusi sumber wajib dicantumkan pada dokumentasi dan aplikasi.
+  - PIHPS Bank Indonesia tetap menjadi sumber pembanding deskriptif yang terpisah (bukan ground truth, tidak digabung dengan Sumber A).
+  - Tidak boleh ada klaim sinkronisasi atau kesetaraan data Kementan dan Bapanas tanpa bukti.
+  - Lisensi formal dan ketentuan penggunaan sumber tetap berstatus BELUM TERVERIFIKASI (`NOT VERIFIED`).
+Dampak (baris/seri terdampak): Seluruh 7 dataset pada `data/raw/` dan seluruh keluaran tahap EDA/preprocessing/pemodelan berikutnya. Gerbang 0 tetap mencatat butir formal `NOT VERIFIED` sebagai pengecualian terdokumentasi, sehingga status kesiapan menjadi `SIAP EDA DENGAN PEMBATASAN` (hanya dalam ruang lingkup lokal).
+Versi spesifikasi: data-specification.md 0.2 -> 0.2.1
+```
+
+---
+
+### OD-02 — Cakupan Wilayah Target
+
+```text
+[2026-12-11] Keputusan: OD-02 — Menetapkan Provinsi Sumatera Utara (`region_id = sumut`) sebagai satu-satunya wilayah target proyek.
+Alasan: Ditetapkan sesuai ruang lingkup proyek. Pada Sumber A tersedia data harian untuk `wilayah=12` (`Sumatera Utara`) sejak 2024-01-01 s.d. 2026-12-10 (~35,3 bulan, 99,63% kelengkapan kalender). Pada Sumber B pembanding tersedia `province_id=2` (`Sumatera Utara`). Pemilihan satu provinsi menjaga konsistensi geografis dan menghindari distorsi agregat rata-rata nasional akibat perubahan jumlah pasar/provinsi pelapor.
+Dampak (baris/seri terdampak): Seluruh dataset pada `data/raw/` dan pemetaan pada `data/region_mapping.csv`. Antarmuka Gradio kelak hanya menampilkan wilayah tetap "Sumatera Utara" (AC-F08.2, tanpa dropdown wilayah palsu).
+Versi spesifikasi: data-specification.md 0.1 -> 0.2
+```
+
+---
+
+### OD-03 — Tingkat Harga dan Satuan Baku
+
+```text
+[2026-12-11] Keputusan: OD-03 — Menetapkan tingkat harga Konsumen (`price_level = konsumen_eceran`) dalam satuan Rupiah per kilogram (`Rp/kg`, kode internal `unit = kg`).
+Alasan: Sesuai kebutuhan aplikasi bagi pengguna akhir dan ketersediaan data seragam pada Sumber A (`level=3`, kolom `tingkat_harga = Konsumen`, kolom `satuan = Rp/kg`). Pada Sumber B pembanding digunakan `price_type_id=1` (`Konsumen (Pasar Tradisional)`, terverifikasi `denomination: "kg"` pada `GetRefCommodityAndCategory`). Kedua tingkat harga dari kedua sumber tidak dicampur ke dalam satu seri waktu karena berbeda definisi survei dan cakupan pasar.
+Dampak (baris/seri terdampak): Seluruh 3 seri target Sumber A dan 4 seri pembanding Sumber B. Tidak diperlukan konversi satuan (mis. butir ke kg pada telur) karena seluruh seri sudah berunit Rp/kg.
+Versi spesifikasi: data-specification.md 0.1 -> 0.2
+```
+
+---
+
+### OD-04 — Daftar Komoditas dan Pemetaan Nomenklatur Sumber
+
+```text
+[2026-12-11] Keputusan: OD-04 — Menetapkan 3 komoditas target pemodelan pada Sumber A: `Beras Medium` (`beras_medium`), `Cabai Merah Keriting` (`cabai_merah_keriting`), dan `Telur Ayam Ras` (`telur_ayam_ras`), serta melarang penggabungan atau penyamaan definisi dengan varian lain maupun dengan komoditas PIHPS BI.
+Alasan:
+  1. Pada tabel HTML portal Kementan terdapat varian berbeda seperti `Beras Medium`, `Beras Medium Non SPHP`, `Beras SPHP`, `Beras Premium`, serta `Cabai Merah Besar` dan `Cabai Merah Keriting`. Proyek menetapkan persis `Beras Medium`, `Cabai Merah Keriting`, dan `Telur Ayam Ras`.
+  2. Pada sumber pembanding PIHPS BI, beras kualitas sedang terpecah menjadi `Beras Kualitas Medium I` (korelasi dengan Beras Medium Kementan hanya 0,1995) dan `Beras Kualitas Medium II` (korelasi 0,2198); telur tercatat sebagai `Telur Ayam Ras Segar` (selisih rata-rata -Rp 2.649,71/kg terhadap Kementan); dan `Cabai Merah Keriting` PIHPS hanya mencakup pasar tradisional hari kerja (MAE antar sumber Rp 2.513,09/kg). Karena perbedaan definisi, mutu, dan metodologi pencacahan tersebut, seluruh komoditas PIHPS BI dipetakan ke ID terpisah (`is_modeling_target = false`) dalam `data/commodity_mapping.csv`.
+Dampak (baris/seri terdampak): Pemetaan eksplisit 7 komoditas (3 target pemodelan Sumber A + 4 pembanding Sumber B) pada `data/commodity_mapping.csv`. Pemeriksaan V04 akan memblokir jika muncul nama komoditas di luar tabel pemetaan.
+Versi spesifikasi: data-specification.md 0.1 -> 0.2
+```
+
+---
+
+### Tata Kelola Raw Data, Integritas Manifest, dan Kebijakan Komit (`OA-06`)
+
+```text
+[2026-12-11] Keputusan: Tata Kelola Raw Data & OA-06 — Mempertahankan ke-7 berkas aktual di `data/raw/*.csv` tanpa memindahkan atau memodifikasi isinya, melindunginya dengan `data/raw/MANIFEST.csv` (SHA-256) serta `scripts/verify_raw_manifest.py`, mewajibkan mode `--versioned` pada `scripts/fetch_datasets.py`, dan mengecualikan `data/raw/`, `data/processed/`, serta `models/` (`*.joblib`) dari repositori publik melalui `.gitignore`.
+Alasan:
+  1. Ketujuh berkas di `data/raw/` sudah diakuisisi pada 2026-12-11 dengan skema seragam 11 kolom yang tetap menyimpan `tanggal_raw` dan `harga_raw` asli sumber. Memindahkan/mengubah berkas tersebut berisiko melanggar prinsip immutability.
+  2. Sebelumnya `scripts/fetch_datasets.py` menimpa berkas saat dijalankan ulang; kini diubah menggunakan penciptaan file eksklusif (`open("x")`) dan menolak berjalan tanpa flag `--versioned` apabila berkas target sudah ada.
+  3. Sesuai keputusan pemilik proyek pada 11 Desember 2026 dan fakta bahwa lisensi formal kedua sumber berstatus NOT VERIFIED (dan PIHPS BI mencantumkan "Semua Hak Dilindungi"), `data/raw/`, data hasil preprocessing (`data/processed/`), dan model artifacts (`models/`, `*.joblib`) tidak boleh masuk ke repositori publik maupun didistribusikan ulang.
+Dampak (baris/seri terdampak): `.gitignore`, `data/raw/MANIFEST.csv`, `scripts/verify_raw_manifest.py`, `scripts/fetch_datasets.py`, dan `docs/data-specification.md`.
+Versi spesifikasi: data-specification.md 0.2 -> 0.2.1
+```
+
+---
+
+## 3. Keputusan Pemodelan (Finalisasi `ml-specification.md` v0.1 → v0.2, 2026-12-12)
+
+> Dasar: `docs/eda-report.md` (EDA 2026-12-11). Belum ada model yang dilatih dan belum ada metrik model yang dihitung pada saat keputusan-keputusan ini dicatat. Angka naive dari EDA hanya tolok ukur kewajaran.
+
+### OD-06 — Kebijakan Data Hilang dan Toleransi Jendela Fitur
+
+```text
+[2026-12-12] Keputusan: OD-06 — Menetapkan imputasi `ffill(limit=3)` kausal yang diterapkan PER CELAH (celah > 3 hari tidak diisi sama sekali, selaras data-specification §7.2 pola C) dan `nan_tolerance_in_window = 0`.
+Alasan:
+  1. EDA: Sumber A hanya memiliki 3 celah (4 hari, 0,3721% dari 1.075 hari): 2024-12-25..26, 2025-01-01, 2026-01-01; identik pada ketiga komoditas; celah maksimum 2 hari; 0 hari Sabtu/Minggu hilang.
+  2. Tanpa imputasi, 4 hari tersebut membuang 41 baris pasca-warmup tambahan (baris layak 1.004). Dengan ffill(limit=3), baris layak = 1.045 (tanggal layak pertama 2024-01-31), imputasi 0,37% (< batas 10%).
+  3. pandas `ffill(limit=3)` mengisi 3 sel pertama dari celah yang lebih panjang; ini bertentangan dengan pola C data-spec. Implementasi wajib per celah (tes T18). Pada data aktual tidak ada perbedaan, tetapi kode harus benar untuk data yang diperbarui.
+  4. `nan_tolerance_in_window = 0` ditegakkan oleh `min_periods` = ukuran jendela; baris dengan NaN pada fitur/target dibuang, tidak diisi.
+Dampak (baris/seri terdampak): 3 seri target; 4 baris tanggal imputasi per seri; 1.045 baris layak per seri.
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2 (§4.3); data_spec_config.yaml sudah konsisten (ffill_limit_days: 3, nan_tolerance_in_window: 0).
+```
+
+### OML-02 — Target Imputasi Tidak Dipakai sebagai Label maupun Evaluasi
+
+```text
+[2026-12-12] Keputusan: OML-02 — `exclude_imputed_targets = true`: tanggal berstatus imputed_ffill tidak dipakai sebagai label latih dan tidak dipakai sebagai aktual pada pasangan evaluasi (per pasangan (T,h)). Nilai imputasi tetap boleh menjadi nilai riwayat pada fitur lag/rolling baris lain. Analisis sensitivitas dengan target imputasi tetap dilaporkan.
+Alasan: Target hasil ffill mudah ditebak naive dan menggelembungkan kualitas semu. EDA: hanya 4 hari imputasi (bukan pola akhir pekan sistematis), sehingga pengecualian tidak mengurangi jumlah pasangan evaluasi secara berarti.
+Dampak (baris/seri terdampak): Seluruh 4 tanggal imputasi jatuh pada blok latih -> label latih 731 - 4 = 727 baris; validasi dan uji tidak terpengaruh (n_h = 151 per horizon; hasil dengan/tanpa pengecualian harus identik, selisih = alarm bug/data berubah). Hanya lipatan CV 1 terpengaruh (target 2026-01-01, maks 7 pasangan).
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2 (§4.3, §8.2 butir 4).
+```
+
+### OD-07 — Tanggal Batas Split Kronologis
+
+```text
+[2026-12-12] Keputusan: OD-07 — Menetapkan batas absolut: train_end = 2026-01-30, val_end = 2026-07-06, test_end = 2026-12-10. Blok target: latih 2024-01-31..2026-01-30 (731 hari), validasi 2026-01-31..2026-07-06 (157 hari), uji 2026-07-07..2026-12-10 (157 hari). Origin: 151 per blok validasi dan uji (validasi T 2026-01-30..2026-06-29; uji T 2026-07-06..2026-12-03). CV kronologis: 4 lipatan expanding-window, blok evaluasi 60 hari (54 origin), lipatan terakhir berakhir pada val_end.
+Alasan: n_cal = 1.045 hari target layak; aturan ml-spec §7.2: uji = max(ceil(0,15*1045)=157, 66), validasi = max(157, 36), latih = 731 (>= 200, Gerbang 1). Origin uji 151 >= 60. Tanggal dihitung dari aritmetika kalender atas ukuran blok, tanpa melihat metrik apa pun. Tanggal absolut menjaga set uji tetap stabil jika data diperbarui kelak (data baru tidak masuk evaluasi v0.2; perubahan batas butuh entri keputusan baru dan dilarang setelah melihat metrik uji).
+Dampak (baris/seri terdampak): 3 seri target (identik). Blok uji berakhir pada Desember 2026 parsial (1-10 Des); dinyatakan di laporan.
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2 (§7.2-7.4). Proyeksi ini wajib diverifikasi ulang pada Langkah 2 (tes T20).
+```
+
+### Fitur dan Ablasi — Finalisasi Rancangan
+
+```text
+[2026-12-12] Keputusan: Mengunci katalog 9 fitur (lag_1, lag_7, lag_14, lag_30, rolling_mean_7, rolling_mean_14, rolling_std_7, day_of_week, month); fitur dihitung penuh oleh satu fungsi, model memakai subset terurut (spec.feature_names). Mempertahankan ablasi E1 (diff_lag1, RF/GB), E2 (tanpa month), E3 (tanpa day_of_week; LR/RF/GB). Protokol berurutan pada validasi dengan hiperparameter awal: E1 dulu (adopsi bila MAE_macro <= 0,98 x B0), lalu E2/E3 terhadap B1 (fitur dibuang bila MAE_macro <= 1,02 x B1), varian gabungan E2+E3 dievaluasi sekali; hasil B* dikunci sebelum tuning. Kandidat lag_2/lag_3, rolling_std_14, rolling_mean_30, dan selisih turunan DITUNDA (tidak di v0.2).
+Alasan: EDA mendukung penyertaan fitur (ACF level lag 1/7/14/30 tinggi; ACF delta_1d lag 1 = -0,35 Beras, +0,21 Cabai, -0,35 Telur; day_of_week signifikan hanya pada delta_1d Beras dan Cabai; pola bulanan tidak konsisten antartahun), tetapi itu bukan bukti manfaat — manfaat hanya dibuktikan pada validasi. Kekhawatiran v0.1 bahwa day_of_week adalah artefak imputasi akhir pekan tidak berlaku (0 hari akhir pekan hilang). Kriteria 2% mengikuti tie_band_rel (K6) agar model lebih sederhana menang pada seri statistik. Kombinasi lain tidak dijalankan untuk membatasi jumlah perbandingan pada validasi pendek (~22 minggu independen).
+Dampak (baris/seri terdampak): 3 seri x (LR, RF, GB). Menentukan OML-01 dan OML-05 pada Langkah 6 (hasil BELUM ada).
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2 (§4.1, §4.5, §5.5).
+```
+
+### OA-01 — Kontrak `ForecastSpec` — `SUPERSEDED` (entri historis, jangan dipakai sebagai kontrak aktif)
+
+> **STATUS: SUPERSEDED (2026-12-12)** oleh entri **"OA-01 (koreksi kontrak) — `train_target_min/max` → `train_price_min/max`"** di Bagian 4. Keputusan inti (`recursive_forecast` menerima `ForecastSpec`) **tetap berlaku**; yang digantikan hanya nama dan semantik field rentang (`train_target_min/max` → `train_price_min/max`). Teks di bawah dipertahankan apa adanya sebagai riwayat.
+
+```text
+[2026-12-12] Keputusan: OA-01 — recursive_forecast(history, spec: ForecastSpec, horizon=7) menggantikan parameter bundle: ModelBundle pada ml-spec §6.2. ForecastSpec memuat series_id, estimator, feature_names (subset terurut katalog), target_mode, unit, algorithm, model_version, train_target_min, train_target_max (sesuai architecture.md §4.3). ModelBundle.to_spec() menghasilkan spec. Pemeriksaan kecocokan artefak-dengan-seri dipindah ke registry/service (sebelum to_spec()); forecasting memeriksa invarian spec.
+Alasan: Evaluasi memakai model di memori pada setiap origin/lipatan tanpa menyimpan ke disk, dan forecasting.py tidak bergantung pada format artefak (DR-03, DR-04). Hanya penyempitan tipe argumen; perilaku rekursif tidak berubah. Dilakukan atas instruksi finalisasi ML Specification v0.2 (2026-12-12), selaras rekomendasi architecture.md §4.3 / implementation-plan (KK-03: setuju).
+Dampak (baris/seri terdampak): src/forecasting.py, src/schemas.py, evaluate.py, tes T19. Tabel OA/KK pada architecture.md, implementation-plan.md, dan task-breakdown.md BELUM diperbarui (di luar cakupan keputusan ini) dan masih menampilkan status menunggu persetujuan.
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2 (§6.2, §11).
+```
+
+### Perubahan Kecil Lain pada ML Specification v0.2
+
+```text
+[2026-12-12] Keputusan: (a) Alarm leakage skill MAE_1 vs naive diperketat dari > 50% menjadi > 25% (alarm, bukan kriteria pemilihan). (b) Aturan tie-break tuning: bila dua konfigurasi teratas berselisih <= 2% MAE_macro validasi, pilih yang MAE_macro rata-rata CV terendah. (c) Urutan kerja: ablasi -> kunci B* -> tuning. (d) Tolok ukur naive EDA dimasukkan (ml-spec §8.4) hanya untuk uji kewajaran, bukan target.
+Alasan: (a) autokorelasi delta_1d lag 1 hanya -0,35/+0,21/-0,35 sehingga ruang perbaikan satu langkah terhadap naive kecil; (b)-(c) mengendalikan jumlah perbandingan dan komputasi.
+Dampak (baris/seri terdampak): Seluruh seri. Tidak ada metrik model yang dilihat sebelum keputusan ini.
+Versi spesifikasi: ml-specification.md 0.1 -> 0.2.
+```
+
+### OML-08 — DITUTUP (disetujui)
+
+```text
+[2026-12-12] OML-08 yang semula dicatat TERBUKA pada entri ini telah DISETUJUI pemilik proyek dan ditutup. Keputusan lengkap, alasan, dan ketentuan yang tetap berlaku ada di Bagian 4 ("OML-08 — Persetujuan Pemilik Proyek untuk Pemodelan Lokal"); tidak diduplikasi di sini.
+```
+
+### Status OML-01 … OML-07 setelah v0.2
+
+| ID | Status | Catatan |
+|---|---|---|
+| OML-01 | Terbuka (eksperimen) | Aturan adopsi E1 final; hasil menunggu validasi |
+| OML-02 | **DITETAPKAN** | `exclude_imputed_targets = true` |
+| OML-03 | Terbuka | Kebijakan artefak akhir (`refit_scope`) |
+| OML-04 | Terbuka | Bergantung hasil validasi |
+| OML-05 | Aturan keputusan ditetapkan, hasil terbuka | E2: buang `month` bila `MAE_macro` <= 1,02 x B1 |
+| OML-06 | Dipertahankan (usulan) | Dipilih per seri |
+| OML-07 | Dikunci pra-validasi | 5%, 75%, 1,10, 2% (+ alarm 25%); ubah hanya sebelum Langkah 8 |
+
+---
+
+## 4. Revisi Terarah ML Specification v0.2 → v0.2.1 (2026-12-12)
+
+> Tidak mengubah algoritma, fitur, tanggal split, hasil EDA, maupun dataset. Belum ada preprocessing, training, atau tuning yang dijalankan; belum ada metrik model. Entri ini melengkapi/mengoreksi Bagian 3 (entri Bagian 3 tidak ditulis ulang; bila bertentangan, entri ini yang berlaku).
+
+### OML-08 — Persetujuan Pemilik Proyek untuk Pemodelan Lokal (menggantikan status "TERBUKA" pada Bagian 3)
+
+```text
+[2026-12-12] Keputusan: OML-08 — Pemilik proyek MENYETUJUI preprocessing, training, dan evaluasi model secara lokal dalam ruang lingkup eksperimen akademik. Status lisensi formal dan sinkronisasi Kementan-Bapanas TETAP `NOT VERIFIED`; Gerbang 0 formal TETAP belum lulus.
+Alasan: Memperluas otorisasi terbatas 2026-12-11 (`SIAP EDA DENGAN PEMBATASAN`) dari tahap EDA ke tahap pemodelan lokal agar implementasi dapat berjalan. Ini persetujuan pengelolaan risiko oleh pemilik proyek (`APPROVED BY PROJECT OWNER`), BUKAN kelulusan Gerbang 0 formal, BUKAN lisensi, dan BUKAN izin penyedia data. Kedua hal dicatat terpisah agar persetujuan tidak dibaca sebagai verifikasi.
+Ketentuan yang tetap berlaku: data/raw/, data/processed/, models/ dan *.joblib tidak boleh dipublikasikan, didistribusikan ulang, atau masuk repositori publik; atribusi sumber wajib; dilarang klaim sinkronisasi/kesetaraan Kementan-Bapanas tanpa bukti; PIHPS BI hanya pembanding deskriptif terpisah. Gerbang 1 (kualitas data) tetap harus PASS pada Langkah 0.
+Dampak (baris/seri terdampak): Langkah 0-1 alur pengembangan tidak lagi tertahan OML-08; Langkah 0 mencatat pengecualian ini dan tetap menjalankan Gerbang 1. Seluruh 3 seri target.
+Versi spesifikasi: ml-specification.md 0.2 -> 0.2.1 (§0 butir 2, §12 Langkah 0, §17).
+```
+
+### OA-01 (koreksi kontrak) — `train_target_min/max` → `train_price_min/max`
+
+```text
+[2026-12-12] Keputusan: Mengganti nama dan mempertegas semantik field ForecastSpec/metadata: `train_target_min`/`train_target_max` -> `train_price_min`/`train_price_max`. Keduanya = min/max HARGA AKTUAL (Rp/unit, status observed) pada baris label latih estimator tersebut, selalu dalam skala harga, termasuk saat `target_mode = diff_lag1`. Flag `out_of_train_range` diperiksa terhadap harga hasil rekonstruksi (lag_1 + perubahan prediksi) pada setiap langkah, bukan terhadap keluaran mentah estimator. `ModelBundle.to_spec()` memetakan metadata["train_price_min"/"train_price_max"]. Invarian: keduanya None atau keduanya ada dengan 0 < min <= max; horizon 1..7.
+Alasan: Nama lama ambigu — pada `diff_lag1` label latih adalah perubahan harga (y(t) - lag_1(t)); jika "target" ditafsirkan sebagai label, rentangnya berupa selisih harga dan membandingkannya dengan harga rekonstruksi akan salah (flag palsu/terlewat). Kontrak harus tetap benar untuk kedua `target_mode`.
+Dampak (baris/seri terdampak): schemas.py, forecasting.py, metadata artefak, tes T19. Dokumen turunan (architecture.md §4.3, implementation-plan.md, task-breakdown.md) telah disinkronkan pada 2026-12-12 (lihat entri "Sinkronisasi OA-01 / KK-03" di bawah); entri OA-01 pada Bagian 3 menyebut nama lama dan berstatus SUPERSEDED oleh entri ini.
+Versi spesifikasi: ml-specification.md 0.2 -> 0.2.1 (§6.2, §6.4, §11, §14 T19).
+```
+
+### Definisi `MAE_macro` dan arah selisih bootstrap
+
+```text
+[2026-12-12] Keputusan: (a) MAE_macro = rata-rata sederhana MAE_h untuk h = 1..7, untuk SATU seri, SATU model/konfigurasi, dan SATU blok evaluasi (validasi/uji/lipatan CV); RMSE_macro dan MAPE_macro sama. Tidak ada pencampuran antarkomoditas, antarmodel, atau antarblok; rata-rata lintas lipatan CV (tie-break tuning) adalah rata-rata MAE_macro per lipatan untuk seri dan model yang sama. (b) Selisih bootstrap: dMAE = MAE_model - MAE_naive (pada MAE_macro, bootstrap berpasangan pada origin, moving block). Batas atas CI 95% dMAE < 0 = penurunan error terhadap naive; skill = -dMAE / MAE_naive.
+Alasan: v0.1/v0.2 menyebut "selisih MAE terhadap naive" tanpa arah sehingga syarat "batas atas CI < 0" ambigu (bisa terbaca terbalik), dan "macro" belum menegaskan unit agregasinya. Dengan 3 komoditas berskala Rp sangat berbeda, rata-rata lintas komoditas tidak bermakna untuk pemilihan.
+Dampak (baris/seri terdampak): Aturan K2-K6, adopsi E1-E3, tuning, kategori "lebih baik/setara/lebih buruk" (§9.2). Ambang numerik (5%, 2%, dst.) tidak berubah.
+Versi spesifikasi: ml-specification.md 0.2 -> 0.2.1 (§8.1, §8.2 butir 3 dan 6, §9.2).
+```
+
+### Tes T06 disesuaikan dengan batas horizon 7
+
+```text
+[2026-12-12] Keputusan: T06 diganti: seluruh pemeriksaan lewat kontrak publik recursive_forecast dengan horizon <= 7 — (a) dummy lag_1+1, (b) dummy rolling_mean_7 terhadap hitungan manual independen, (c) dummy konstanta +1 pada diff_lag1, (d) dummy lag_7 (selalu bersumber dari aktual untuk h <= 7), (e) horizon=1 = elemen pertama horizon=7, (f) horizon 0 dan 8 ditolak tanpa angka. Pemeriksaan "langkah ke-8+ memakai nilai prediksi sebagai sumber lag_7" dihapus.
+Alasan: Kontrak membatasi horizon maksimum 7, sehingga langkah ke-8 tidak dapat dijalankan lewat antarmuka publik; selain itu lag_7 pada h <= 7 tidak pernah bersumber dari prediksi. Propagasi prediksi tetap teruji lewat lag_1 dan rolling_mean_7 di dalam horizon yang didukung.
+Dampak (baris/seri terdampak): tests (T06). Perilaku forecasting tidak berubah.
+Versi spesifikasi: ml-specification.md 0.2 -> 0.2.1 (§14 T06).
+```
+
+### Alarm leakage 25% — dipertahankan sebagai heuristik (menggantikan alasan pada Bagian 3, "Perubahan Kecil Lain" butir a)
+
+```text
+[2026-12-12] Keputusan: Ambang 25% skill MAE_1 vs naive dipertahankan sebagai heuristik pemicu investigasi. Klaim bahwa ACF delta_1d lag 1 menunjukkan "ruang perbaikan kecil" sebagai batas peningkatan model DIHAPUS dari dokumen. Alarm bukan bukti otomatis leakage, bukan batas teoretis, dan bukan kriteria pemilihan; melewatinya hanya mewajibkan pemeriksaan kode/tes (T01-T05, K1-K15); skill di bawah 25% tidak membuktikan ketiadaan leakage.
+Alasan: ACF delta_1d (-0,35/+0,21/-0,35) hanya statistik deskriptif atas struktur linear jangka pendek; ia tidak membatasi akurasi model multi-fitur/non-linear. Ambang tetap berguna sebagai pemicu karena lebih sensitif daripada 50% (v0.1) dan ditetapkan sebelum melihat metrik apa pun.
+Dampak (baris/seri terdampak): ml-spec §10.2, komentar `leakage_alarm` di §13. Nilai ambang tidak berubah.
+Versi spesifikasi: ml-specification.md 0.2 -> 0.2.1.
+```
+
+### Status keputusan terbuka setelah v0.2.1
+
+| ID | Status |
+|---|---|
+| OML-08 | **DISETUJUI PEMILIK PROYEK** (bukan kelulusan Gerbang 0 formal; lisensi/sinkronisasi `NOT VERIFIED`) |
+| OML-01, OML-03, OML-04 | Terbuka (tidak berubah) |
+| OML-02, OD-06, OD-07 | Ditetapkan (tidak berubah) |
+| OA-01 / KK-03 | **DISETUJUI / FINAL** dengan koreksi nama field (`train_price_min/max`); entri OA-01 lama (Bagian 3) = SUPERSEDED; dokumen turunan sudah disinkronkan |
+
+### Perbaikan konsistensi v0.2.1 (tanpa perubahan keputusan teknis)
+
+```text
+[2026-12-12] Keputusan: (a) Pembuka ml-spec §0 butir 2 diselaraskan dengan OML-08: Gerbang 1 wajib PASS; Gerbang 0 formal boleh tetap NOT VERIFIED hanya dengan persetujuan pemilik proyek untuk eksperimen akademik lokal, dan pengecualian itu tidak berarti Gerbang 0 formal PASS. (b) Seluruh `ml_spec_version` pada contoh metadata dan ml_config.yaml menjadi "0.2.1". (c) Contoh `train_price_min/max` memakai placeholder null berpasangan (bukan 0.0); artefak model hasil training wajib menyimpan harga aktual positif (min <= max) dan ditolak jika null, tidak berpasangan, <= 0, atau min > max (ml-spec §11, T12). (d) Entri OML-08 "TERBUKA" di Bagian 3 ditutup dengan penunjuk ke Bagian 4 agar tidak ada status ganda.
+Alasan: 0.0 pada contoh dapat disalin sebagai nilai nyata dan melanggar invarian 0 < min; penyebutan Gerbang 0/1 "lulus" pada pembuka bertentangan dengan OML-08; versi metadata harus mengikuti versi dokumen agar pemeriksaan konsistensi artefak (architecture §9.4) tidak salah.
+Dampak (baris/seri terdampak): ml-specification.md §0, §11, §13, §14 (T12), §19. Tidak ada perubahan algoritma, fitur, split, atau ambang.
+Versi spesifikasi: ml-specification.md 0.2.1.
+```
+
+### Sinkronisasi OA-01 / KK-03 ke dokumen turunan (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: Menyinkronkan kontrak ForecastSpec OA-01 dan status KK-03 pada architecture.md (§4.3, alur pemuatan artefak/validate_metadata, metadata minimal, W-OUT-OF-RANGE, tabel Keputusan Arsitektur OA-01), implementation-plan.md (tahap 2.3, catatan OA-01, tabel KK-03, sinkronisasi dokumen), dan task-breakdown.md (T0.3, T2.5, T2.6/DoD, T2.x verifikasi KK-03, sinkronisasi dokumen, tabel KK-03) dengan ml-specification.md v0.2.1. OA-01 dan KK-03 = DISETUJUI. Field aktif: train_price_min/train_price_max = min/max harga aktual (Rp/unit) pada label latih yang diamati, terlepas dari target_mode. out_of_train_range diperiksa terhadap harga hasil rekonstruksi, bukan delta. Artefak model hasil training wajib memiliki kedua nilai positif dengan min <= max; null berpasangan hanya sah pada spec tanpa informasi rentang (mis. naive/dummy uji). Entri OA-01 lama di Bagian 3 ditandai SUPERSEDED dan dipertahankan sebagai riwayat.
+Alasan: Menghilangkan ketidaksinkronan kontrak antar dokumen sebelum implementasi (schemas.py, forecasting.py) agar tidak ada dua nama/semantik field. ml-specification.md v0.2.1 menjadi acuan utama.
+Dampak (baris/seri terdampak): Hanya dokumentasi; tidak ada perubahan algoritma, fitur, evaluasi, konfigurasi eksperimen, atau data. Di architecture.md, validasi loading metadata kini menyatakan feature_names = subset terurut katalog (selaras ml-spec v0.2 §6.2/§11) dan memeriksa train_price_min/max.
+Versi spesifikasi: architecture.md (revisi dokumen, tanpa penomoran versi baru), ml-specification.md 0.2.1 (acuan, tidak diubah).
+```
+
+---
+
+## 5. Perbaikan Persiapan Sebelum Implementasi Pipeline (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: (a) Memperbaiki format CSV: kolom `notes` terakhir pada `data/commodity_mapping.csv` baris 7 dan `data/region_mapping.csv` baris 3 diberi tanda kutip karena memuat koma. Nilai dan makna mapping tidak berubah (dibandingkan dengan salinan asli: identik). (b) `.gitignore`: `data/raw/` diganti `data/raw/*` + pengecualian `!data/raw/MANIFEST.csv` agar manifest dapat dilacak Git sesuai architecture.md, sementara seluruh dataset mentah tetap diabaikan; ditambah `data/reports/` agar keluaran turunan (EDA, audit, laporan kualitas) tidak terpublikasi; `data/processed/`, `models/`, `*.joblib` tetap diabaikan.
+Alasan: (a) Parser CSV ketat membaca baris itu sebagai 12/8 kolom sehingga pemeriksaan V04 akan gagal. (b) Pola `data/raw/` mengabaikan direktori secara utuh sehingga pengecualian berkas di dalamnya tidak mungkin; manifest (hash, metadata sumber) perlu terlacak untuk reproduksibilitas, sedangkan data turunan berasal dari sumber yang lisensi redistribusinya NOT VERIFIED.
+Dampak (baris/seri terdampak): 2 berkas mapping, `.gitignore`. Tidak ada perubahan dataset raw (verify_raw_manifest.py: PASS 7 berkas), kriteria Gerbang 1, atau keputusan teknis lain. Direktori proyek belum berupa repositori Git; aturan diuji di repositori sementara.
+Versi spesifikasi: tidak ada perubahan (ml-specification.md 0.2.1, data-specification.md 0.2.1).
+```
+
+---
+
+## 6. T0.1 — Fondasi Repositori dan Lingkungan (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: (a) Lingkungan: Python 3.12.4 dengan venv lokal `.venv/` (tidak di Git). Dependensi langsung dipin di requirements.txt: pandas 3.1.2, numpy 2.5.5, scikit-learn 1.10.0, joblib 1.6.0, gradio 6.33.0, matplotlib 3.11.2, PyYAML 6.0.4, pytest 9.2.0. (b) pytest.ini mendaftarkan penanda leakage, unit, integration, architecture dengan --strict-markers. (c) Direktori fondasi dibuat sesuai architecture.md §2 (config/, data/processed/, models/, reports/figures/, logs/, src/ dengan __init__.py saja, tests/{unit,integration,fixtures}/); modul src/*.py lain dibuat saat dibutuhkan. (d) OA-07: dokumen spesifikasi ditempatkan di docs/ (sudah demikian; tidak ada pemindahan berkas). (e) README.md dan CHANGELOG.md dibuat sebagai kerangka.
+Alasan: Python 3.14/3.15 terpasang di mesin tetapi belum tentu memiliki wheel stabil untuk seluruh dependensi (terutama Gradio, scikit-learn); 3.12 adalah versi minor stabil yang tersedia dan seluruh pustaka terpasang tanpa konflik (pip check bersih). Pin langsung (bukan lockfile transitif) mengikuti T0.1 "tanpa pustaka lain"; versi transitif dapat dibekukan kemudian bila dibutuhkan.
+Dampak (baris/seri terdampak): Struktur repositori dan lingkungan saja. Tidak ada perubahan data/raw/ (verify_raw_manifest.py PASS 7 berkas), berkas mapping, kriteria Gerbang 1, atau spesifikasi. KK-01 (versi Python dan Gradio) baru terkonfirmasi penuh setelah smoke test T0.4; sementara dicatat sebagai pilihan awal.
+Versi spesifikasi: tidak ada perubahan (ml-specification.md 0.2.1).
+```
+
+### T0.2 — `config.py` dan tiga berkas konfigurasi (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: (a) config/ml_config.yaml (ml-spec v0.2.1 §13) dan config/app_config.yaml (architecture.md §11) dibuat dengan menyalin nilai [USULAN] apa adanya; data/data_spec_config.yaml yang sudah ada tidak diubah (memuat seluruh nilai data-spec §11 plus plausible_bounds_median_ratio). (b) src/config.py: load_config() -> Config immutable (pemetaan baca-saja, daftar menjadi tuple); validasi kunci wajib, tipe, dan batas struktural; konsistensi lintas-berkas (nilai yang sama pada data_spec dan ml: ffill_limit_days, nan_tolerance, min_history_days, ambang lonjakan harian, cv folds, exclude_imputed_targets; urutan tanggal split). Config.hash() = SHA-256 atas JSON kanonik ketiga konfigurasi efektif (tidak bergantung urutan kunci/komentar). (c) ConfigError sementara didefinisikan di src/config.py; dipindahkan ke hierarki errors.py pada T0.3.
+Alasan: Memusatkan ambang (NFR-MNT-002, AP-07). Batas yang ada di kode hanya aturan bentuk (>= 0, pecahan dalam (0,1], rentang port TCP, himpunan nilai target_mode); tidak ada nilai ambang proyek di kode (dijaga tes). Konsistensi lintas-berkas mencegah dua sumber kebenaran yang menyimpang.
+Dampak (baris/seri terdampak): Tidak ada perubahan nilai ambang, keputusan eksperimen, data raw, atau spesifikasi. Perubahan satu nilai konfigurasi mengubah hash (relevan untuk penguncian seleksi, ml-spec K10).
+Versi spesifikasi: tidak ada perubahan (ml-specification.md 0.2.1).
+```
+
+### T0.3 — `errors.py` dan `schemas.py` (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: (a) src/errors.py: FoodPriceError(code, user_message, hint, log_detail); OfflineError (ConfigError exit 4; DataValidationError, GateFailedError exit 2; LeakageTestFailedError, SelectionNotLockedError, LockViolationError exit 3) dan PredictionRefused (10 kelas online untuk E-SEL-001/002, E-DATA-001..004, E-ART-001..005, E-FOR-001); katalog pesan tunggal (CATALOG) untuk 13 kode E-* dan 6 kode W-*; E-UNEXPECTED hanya sebagai kode/ErrorInfo (tanpa kelas). ConfigError dipindah dari config.py ke errors.py dan diekspor ulang di config.py (perilaku T0.2 tidak berubah; 52 tes T0.2 tetap lulus). (b) src/schemas.py: dataclass frozen ForecastSpec (train_price_min/max; invarian ml-spec v0.2.1 §6.2), ForecastResult, ModelBundle (+to_spec()), PredictionResponse, PredictionOutcome, ErrorInfo, Warning. Katalog fitur untuk validasi ForecastSpec dibaca dari ml_config.yaml (bukan ditulis di kode).
+Alasan: Satu tempat untuk teks pesan (architecture §10.3) dan kontrak tipe lintas modul. Pesan E-ART-004 ditulis "komoditas dan wilayah" (bukan "komoditas/wilayah") agar memenuhi DoD "tanpa karakter /". Kode teks kelas offline (E-CONFIG, E-GATE, dst.) adalah penamaan tambahan T0.3 karena architecture hanya menetapkan kode keluar. PredictionResponse tidak memuat field `banner` (HTML disusun presentation.render_banner dari warnings/ErrorInfo; service dilarang memformat HTML). ForecastSpec melempar ValueError; ModelBundle.to_spec() membungkusnya menjadi ArtifactMetadataError (E-ART-003) dan menolak train_price_min/max null pada artefak model.
+Dampak (baris/seri terdampak): Hanya kode fondasi dan tes (58 tes baru; total 110 lulus). Tidak ada perubahan konfigurasi, ambang, keputusan eksperimen, data raw, atau spesifikasi.
+Versi spesifikasi: tidak ada perubahan (ml-specification.md 0.2.1).
+```
+
+### T0.4 — Smoke test Gradio 6.33.0 (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: Memverifikasi parameter Gradio yang diasumsikan UI spec §4 pada Gradio 6.33.0 (versi terpin; Python 3.12.4, Chrome headless). Metode: (1) introspeksi signature; (2) halaman sementara di luar repo dijalankan sebagai server; (3) fungsi dipanggil lewat gradio_client; (4) halaman dirender di Chrome headless dan dioperasikan oleh JS di dalam halaman (klik nyata, DOM, gaya terhitung), hasil dikirim ke server. Berkas smoke test sudah DIBUANG (tidak ada di repo).
+HASIL — TERSEDIA (diverifikasi dirender dan berjalan):
+  - Blocks(title), Row, Column(scale, min_width): dapat dirender.
+  - Markdown berisi <div class="fp-callout fp-warn|fp-error|fp-info"> + <b>: HTML bertahan (sanitize_html bawaan), class ada di DOM; CSS kustom terpasang (border kiri 6 px terhitung); elem_id dan elem_classes tersedia.
+  - Dropdown(label, info, value, allow_custom_value=False): label/info tampil; visible dapat diubah lewat event (wilayah tampil/sembunyi saat komoditas diganti). Nilai di luar daftar ditolak server (AppError "not in the list of choices").
+  - Button(variant="primary"): kelas primary; interactive=False -> atribut disabled dan klik tidak memanggil server (0 panggilan); visible=False -> tidak ada di DOM.
+  - click(..., trigger_mode="once"): dua klik berjarak 300 ms saat permintaan berjalan -> 1 panggilan server; trigger_mode="multiple" -> 2 panggilan. (Dua klik SINKRON dalam satu tick JS lolos dua kali; tidak relevan untuk pengguna manusia.) Nilai bawaan trigger_mode pada click sudah "once"; pada change "always_last".
+  - Dataframe(interactive=False, headers, show_row_numbers): dirender dengan 7 baris; dobel-klik sel tidak memunculkan editor (tidak dapat diedit); tombol "Copy table data" tersedia. Input file tersembunyi bawaan Gradio ada di DOM tabel (tidak memengaruhi penyuntingan).
+  - Plot menerima matplotlib.figure.Figure (OO API, tanpa pyplot): dirender sebagai gambar (lebar asli 900 px untuk figsize 9 in); API mengembalikan bentuk gambar webp (base64).
+  - Accordion(label, open=False): tertutup di awal, isi tampil setelah label diklik.
+  - Handler 6-tuple tetap: pada jalur gagal banner galat tampil, tabel kosong (DataFrame berkolom tetap, 0 baris), plot None -> kosong, info/metrik "" -> kosong.
+  - queue(default_concurrency_limit=2), launch(server_name, server_port, share) dan mount_gradio_app(css, js): diterima dan berjalan.
+HASIL — TIDAK TERSEDIA / DIGANTI:
+  - Markdown(show_copy_button) dan Dataframe(show_copy_button): TypeError di 6.33.0 -> diganti buttons=["copy"] (Dataframe juga menerima "fullscreen"); keduanya diterima dan tombol salin muncul pada Dataframe.
+  - Blocks(css=...) dan Blocks(theme=...): tidak error tetapi DIABAIKAN diam-diam (atribut css tidak tersimpan) -> css, theme, js, head diberikan ke launch(css=..., ...) atau gr.mount_gradio_app(css=...). CSS callout UI-07 harus lewat jalur ini.
+  - trigger_mode bukan parameter Button; ia parameter event listener (Button.click(..., trigger_mode="once")) -> UI spec §3.5/§4.2 dibaca "pada click listener tombol Prediksi".
+  - launch(show_api=...): TypeError di 6.33.0 (tidak dipakai UI spec §4; dicatat agar tidak dipakai di app.py).
+DAMPAK untuk implementasi: (a) app.py memakai buttons=["copy"], launch(css=...), click(trigger_mode="once"). (b) Dengan allow_custom_value=False, nilai pilihan yang tidak ada ditolak OLEH Gradio sebelum handler berjalan; jalur E-SEL-002 (AC-F08.4) tetap harus diuji pada service.predict secara langsung, bukan lewat Gradio. (c) Tidak ada perubahan versi dependensi.
+Batas bukti: pemeriksaan visual berupa DOM/gaya terhitung pada Chrome headless, bukan penilaian tata letak responsif di perangkat nyata; fokus pada kompatibilitas parameter dan kemampuan render/jalan. Tidak ada klaim tentang tampilan akhir.
+Versi spesifikasi: tidak ada perubahan (ui-ux-specification.md 0.1 tetap; pengganti parameter dicatat di sini sesuai UI spec §4).
+```
+
+### KK-01 dan penutupan fase P0 — T0.5 (2026-12-12)
+
+```text
+[2026-12-12] Keputusan: KK-01 (versi Python dan Gradio yang dipin) DIPUTUSKAN: Python 3.12 (runtime yang diuji: 3.12.4) dan Gradio 6.33.0, dengan dependensi langsung terpin persis di requirements.txt: pandas 3.1.2, numpy 2.5.5, scikit-learn 1.10.0, joblib 1.6.0, gradio 6.33.0, matplotlib 3.11.2, PyYAML 6.0.4, pytest 9.2.0. Fase P0 (T0.1-T0.5) ditutup.
+Alasan: Seluruh pustaka terpasang tanpa konflik (pip check bersih) pada Python 3.12.4, 110 tes lulus, dan smoke test T0.4 membuktikan komponen/parameter Gradio yang dibutuhkan UI spec §4 dapat dirender dan berjalan (pengganti parameter yang tidak tersedia dicatat pada entri T0.4). Keputusan diambil atas instruksi pemilik proyek pada penutupan P0.
+Bukti penutupan: (1) pytest: 110 lulus (52 config, 12 errors, 46 schemas), nol gagal. (2) Config.hash() = 4cfbea65bc29948969d68818a4cfbf282f739e2df246d09dfbff61c6e70a73cb pada dua panggilan dalam satu proses, satu pemuatan ulang, dan satu proses terpisah (identik). (3) Delapan dependensi langsung berbentuk `nama==versi`; versi terpasang sama dengan pin. (4) Penanda leakage, unit, integration, architecture terdaftar (pytest --markers) dan --strict-markers aktif. (5) data/raw/ tidak berubah (verify_raw_manifest.py PASS 7 berkas). Batasan yang tidak berubah: Gerbang 1 per komoditas belum dijalankan secara resmi (T3); OML-08 bukan kelulusan Gerbang 0 formal.
+Dampak (baris/seri terdampak): Dokumentasi dan status saja (task-breakdown, implementation-plan, README, CHANGELOG). Tidak ada perubahan versi dependensi, konfigurasi, kontrak, data, atau spesifikasi.
+Versi spesifikasi: tidak ada perubahan.
+```

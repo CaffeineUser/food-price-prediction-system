@@ -1,0 +1,12 @@
+# Dependensi langsung proyek (versi dipin persis; NFR-REP-003, KK-01).
+# Python: 3.12.x (diuji pada 3.12.4, Windows). Bangun ulang:
+#   py -3.12 -m venv .venv ; .\.venv\Scripts\Activate.ps1 ; pip install -r requirements.txt
+# Tidak ada pustaka lain (openpyxl hanya bila kelak terbukti perlu).
+pandas==3.1.2
+numpy==2.5.5
+scikit-learn==1.10.0
+joblib==1.6.0
+gradio==6.33.0
+matplotlib==3.11.2
+PyYAML==6.0.4
+pytest==9.2.0

@@ -1,0 +1,3 @@
+source_name,region_name_source,source_region_code,region_id,canonical_region_name,is_modeling_target,notes
+kementan_panel,Sumatera Utara,12,sumut,Sumatera Utara,true,Wilayah target proyek yang ditetapkan pada OD-02; parameter portal Kementan wilayah=12.
+pihps_bi,Sumatera Utara,2,sumut,Sumatera Utara,false,"Wilayah pembanding deskriptif pada PIHPS BI; parameter endpoint province_id=2 (hanya pembanding, tidak digabung dengan Sumber A)."
