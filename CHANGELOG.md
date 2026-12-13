@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-13
+- **Penyelarasan V18 untuk T3.6:** task-breakdown kini menetapkan PIHPS BI sebagai pembanding deskriptif sekunder hanya pada atribut yang sebanding; bukan ground truth/data latih dan tidak menyamakan varian otomatis.
+- **Preprocessing D (T3.5) selesai:** reindex kalender harian dan diagnosis missing gap; klasifikasi pola A/B serta imputasi kausal `ffill(limit=3)` per gap; segmentasi pada gap > 7 hari dan kelayakan segmen minimal 60 hari. Verifikasi independen: T3.5-A PASS, T3.5-B PASS WITH NOTES, T3.5-C PASS WITH NOTES. Regression T3.5-C: 570 passed; raw manifest PASS (7 berkas). Tidak ada perubahan raw dataset atau manifest. Notes: salin rejection attrs sebelum transformasi downstream; orchestrator belum tersedia dan assertion dtype metadata segmen belum eksplisit.
+- **Koreksi kontrak status T3.5:** tambahkan `source_missing` untuk baris sumber dengan token harga kosong agar berbeda dari tanggal sintetis `missing`; provenance sumber tetap dipertahankan. Perjelas nullability provenance dan status gap pada spesifikasi, keputusan, dan task-breakdown.
 - **Preprocessing C (T3.4):** deduplikasi aman berbasis provenance, invalidasi harga nonpositif, dan penandaan outlier harian tanpa mengubah harga; `step_log` mencatat penghapusan, invalidasi, provenance gabungan, flag, dan pasangan gap.
 - Verifikasi T3.4: 520 tes lulus; `verify_raw_manifest.py` PASS untuk 7 berkas.
 - **T3.4 corrective:** klasifikasikan tanggal-only, timestamp ber-offset, dan datetime naif sebelum membandingkan provenance; tambah validasi tie/gap tanggal lokal dan tes regresi.
