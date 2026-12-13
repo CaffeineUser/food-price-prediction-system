@@ -20,8 +20,9 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass
 from numbers import Integral
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
 
@@ -256,3 +257,365 @@ def parse_date_column(df: pd.DataFrame, column: str, date_format: str, retrieved
     out = df.copy()
     out[output_column] = midnight.astype("datetime64[ns]")
     return out
+
+
+# --------------------------------------------------------------------------- 5. harga
+PRICE_MISSING_TOKENS = frozenset(("", "-", "–", "n/a", "na", "null"))
+_PRICE_NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+
+
+@dataclass(frozen=True)
+class PriceWarning:
+    """Peringatan parsing yang dapat ditelusuri ke nilai dan baris sumber."""
+
+    code: str
+    message: str
+    examples: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PriceParseResult:
+    frame: pd.DataFrame
+    warnings: tuple[PriceWarning, ...]
+
+
+@dataclass(frozen=True)
+class ScopeFilterReport:
+    rows_before: int
+    rows_after: int
+    rows_excluded: int
+    excluded_by_reason: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class ScopeFilterResult:
+    frame: pd.DataFrame
+    report: ScopeFilterReport
+
+
+def _price_token(value: object) -> str | None:
+    """Kembalikan token numerik setelah prosedur format Indonesia, atau None untuk token missing."""
+    if _is_missing(value):
+        return None
+    text = str(value).strip()
+    if text.casefold() in PRICE_MISSING_TOKENS:
+        return None
+    if text[:2].casefold() == "rp":
+        text = text[2:].strip()
+    # Spasi sumber tidak bermakna di dalam angka (termasuk NBSP dan narrow NBSP).
+    text = "".join(text.split())
+    # Koma adalah desimal. Titik hanya diterima untuk kelompok ribuan tiga digit.
+    if "." in text:
+        integer_part, comma, decimal_part = text.partition(",")
+        if comma and ("," in decimal_part or not decimal_part.isdigit()):
+            return "!" + text
+        if not comma:
+            decimal_part = ""
+        groups = integer_part.lstrip("+-").split(".")
+        if not groups or not groups[0].isdigit() or any(len(group) != 3 or not group.isdigit()
+                                                       for group in groups[1:]):
+            return "!" + text
+        integer = "".join(groups)
+        sign = "-" if text.startswith("-") else "+" if text.startswith("+") else ""
+        return sign + integer + ("." + decimal_part if comma else "")
+    return text.replace(",", ".")
+
+
+def _price_anomaly_warnings(raw: pd.Series, source: pd.Series | None) -> tuple[PriceWarning, ...]:
+    """Deteksi token bertitik yang bukan pengelompokan ribuan sah; tidak mengubah nilainya."""
+    groups: dict[object, list[tuple[int, object, object]]] = {}
+    for position, (index, value) in enumerate(raw.items()):
+        if _is_missing(value):
+            continue
+        token = str(value).strip()
+        if token[:2].casefold() == "rp":
+            token = token[2:].strip()
+        token = "".join(token.split())
+        if "," in token or "." not in token:
+            continue
+        integer_part = token.lstrip("+-")
+        parts = integer_part.split(".")
+        valid_thousands = (len(parts) > 1 and parts[0].isdigit() and
+                           all(group.isdigit() and len(group) == 3 for group in parts[1:]))
+        if valid_thousands:
+            continue
+        key = source.iloc[position] if source is not None else "(seluruh kolom)"
+        groups.setdefault(key, []).append((position, index, value, "invalid_grouping"))
+
+    warnings: list[PriceWarning] = []
+    for group, entries in groups.items():
+        examples = tuple(
+            f"sumber={group!r}, baris {position + 1} (indeks {index!r}): {value!r}"
+            for position, index, value, _ in entries
+        )
+        warnings.append(PriceWarning(
+            "W-PRE-PRICE-FORMAT",
+            "Titik pada harga tidak membentuk kelompok ribuan tiga digit yang valid; nilai tidak diinterpretasikan.",
+            examples,
+        ))
+    return tuple(warnings)
+
+
+def parse_price_column(df: pd.DataFrame, column: str = "harga_raw", *,
+                       output_column: str = "price_idr") -> PriceParseResult:
+    """Parse harga Indonesia ke ``float64``; kolom mentah dipertahankan dan pola mencurigakan dilaporkan.
+
+    Titik hanya dihapus bila membentuk kelompok ribuan tiga digit yang valid; koma menjadi desimal sesuai data-spec §5.2.
+    Token yang bukan angka setelah transformasi menimbulkan ``DataValidationError``; hanya token missing resmi
+    yang menjadi NaN. Fungsi tidak menolak nol atau harga negatif karena kebijakan itu milik T3.4.
+    """
+    if not df.columns.is_unique:
+        raise _fail("Nama kolom duplikat pada DataFrame; parsing harga dibatalkan.", "E-PRE-COLUMNS")
+    if column not in df.columns:
+        raise _fail(f"Kolom harga '{column}' tidak ditemukan.", "E-PRE-COLUMNS")
+    if output_column in df.columns:
+        raise _fail(f"Kolom keluaran harga '{output_column}' sudah ada; tidak ditimpa.", "E-PRE-COLUMNS")
+
+    raw = df[column]
+    source = df["source_name"] if "source_name" in df.columns else None
+    warnings = _price_anomaly_warnings(raw, source)
+    parsed: list[float] = []
+    invalid: list[str] = []
+    for position, (index, value) in enumerate(raw.items()):
+        token = _price_token(value)
+        if token is None:
+            parsed.append(float("nan"))
+        elif not _PRICE_NUMBER.fullmatch(token):
+            invalid.append(f"baris {position + 1} (indeks {index!r}): {value!r}")
+            parsed.append(float("nan"))
+        else:
+            try:
+                parsed.append(float(token))
+            except (ValueError, OverflowError):
+                invalid.append(f"baris {position + 1} (indeks {index!r}): {value!r}")
+                parsed.append(float("nan"))
+    if invalid:
+        raise _fail(f"{len(invalid)} nilai harga di kolom '{column}' tidak sesuai format angka Indonesia. "
+                    f"Contoh: {'; '.join(invalid)}.", "E-PRE-PRICE")
+    out = df.copy()
+    out[output_column] = pd.Series(parsed, index=df.index, dtype="float64")
+    return PriceParseResult(out, warnings)
+
+
+def _mapping_records(mapping: pd.DataFrame | Sequence[Mapping[str, Any]], name: str,
+                     required: Sequence[str]) -> list[dict[str, Any]]:
+    if isinstance(mapping, pd.DataFrame):
+        records = mapping.to_dict(orient="records")
+    else:
+        if isinstance(mapping, (str, bytes)):
+            raise _fail(f"{name} harus berupa DataFrame atau koleksi record mapping.", "E-PRE-MAPPING")
+        try:
+            records = [dict(row) for row in mapping]
+        except (TypeError, ValueError):
+            raise _fail(f"{name} harus berupa DataFrame atau koleksi record mapping.", "E-PRE-MAPPING") from None
+    if not records:
+        raise _fail(f"{name} kosong; pemetaan tidak dapat dijalankan.", "E-PRE-MAPPING")
+    for position, row in enumerate(records, start=1):
+        missing = sorted(set(required) - set(row))
+        if missing:
+            raise _fail(f"{name}, record {position}, tidak memuat kolom wajib: {missing}.", "E-PRE-MAPPING")
+    return records
+
+
+def _key(value: object) -> str:
+    return str(value).strip().casefold()
+
+
+def _target_flag(value: object, field: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    normalized = _key(value)
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise _fail(f"Nilai '{field}' pada mapping harus true/false; diterima {value!r}.", "E-PRE-MAPPING")
+
+
+def map_source_names(df: pd.DataFrame, source_name: str,
+                     commodity_mapping: pd.DataFrame | Sequence[Mapping[str, Any]],
+                     region_mapping: pd.DataFrame | Sequence[Mapping[str, Any]]) -> pd.DataFrame:
+    """Petakan label sumber ke ID/nama kanonis tanpa mengubah label aslinya.
+
+    Mapping dan ``source_name`` diberikan pemanggil (biasanya dari manifest); fungsi transformasi tidak membaca file.
+    Nama dicocokkan dengan ``casefold()``. Level harga dan satuan mentah ikut diverifikasi agar definisi berbeda
+    tidak tersamarkan sebagai komoditas yang sama.
+    """
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise _fail("source_name wajib diberikan untuk memilih baris mapping yang benar.", "E-PRE-MAPPING")
+    if not df.columns.is_unique:
+        raise _fail("Nama kolom duplikat pada DataFrame; pemetaan dibatalkan.", "E-PRE-COLUMNS")
+    required_input = ("commodity_name_source", "region_name_source", "tingkat_harga", "satuan")
+    missing_input = [column for column in required_input if column not in df.columns]
+    if missing_input:
+        raise _fail(f"Kolom sumber untuk mapping tidak ditemukan: {missing_input}.", "E-PRE-COLUMNS")
+    outputs = ("commodity_id", "commodity_name_canonical", "region_id", "region_name_canonical",
+               "price_level", "unit", "series_id", "is_commodity_modeling_target", "is_region_modeling_target")
+    collisions = [column for column in outputs if column in df.columns]
+    if collisions:
+        raise _fail(f"Kolom hasil mapping sudah ada; tidak ditimpa: {collisions}.", "E-PRE-COLUMNS")
+
+    commodities = _mapping_records(
+        commodity_mapping, "commodity_mapping",
+        ("source_name", "commodity_name_source", "commodity_id", "canonical_name", "price_level_source",
+         "price_level_canonical", "unit", "raw_unit", "is_modeling_target"),
+    )
+    regions = _mapping_records(
+        region_mapping, "region_mapping",
+        ("source_name", "region_name_source", "region_id", "canonical_region_name", "is_modeling_target"),
+    )
+
+    def index_mapping(records: list[dict[str, Any]], label_field: str, mapping_name: str) -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        duplicates: list[str] = []
+        for row in records:
+            if _key(row["source_name"]) != _key(source_name):
+                continue
+            key = _key(row[label_field])
+            if key in result:
+                duplicates.append(str(row[label_field]))
+            else:
+                result[key] = row
+        if duplicates:
+            raise _fail(f"{mapping_name} ambigu atau duplikat untuk source_name={source_name!r}: "
+                        f"{sorted(set(duplicates))}.", "E-PRE-MAPPING")
+        return result
+
+    commodity_by_name = index_mapping(commodities, "commodity_name_source", "commodity_mapping")
+    region_by_name = index_mapping(regions, "region_name_source", "region_mapping")
+    if not commodity_by_name:
+        raise _fail(f"source_name {source_name!r} tidak ada di commodity_mapping.", "E-PRE-MAPPING")
+    if not region_by_name:
+        raise _fail(f"source_name {source_name!r} tidak ada di region_mapping.", "E-PRE-MAPPING")
+
+    commodity_rows: list[dict[str, Any] | None] = []
+    region_rows: list[dict[str, Any] | None] = []
+    unknown_commodities: set[str] = set()
+    unknown_regions: set[str] = set()
+    category_mismatches: set[str] = set()
+    for _, row in df.iterrows():
+        commodity = commodity_by_name.get(_key(row["commodity_name_source"]))
+        region = region_by_name.get(_key(row["region_name_source"]))
+        if commodity is None:
+            unknown_commodities.add(str(row["commodity_name_source"]))
+        elif (_key(row["tingkat_harga"]) != _key(commodity["price_level_source"]) or
+              _key(row["satuan"]) != _key(commodity["raw_unit"])):
+            category_mismatches.add(
+                f"komoditas={row['commodity_name_source']!r}, tingkat_harga={row['tingkat_harga']!r}, "
+                f"satuan={row['satuan']!r} (mapping: {commodity['price_level_source']!r}, {commodity['raw_unit']!r})"
+            )
+        if region is None:
+            unknown_regions.add(str(row["region_name_source"]))
+        commodity_rows.append(commodity)
+        region_rows.append(region)
+    if unknown_commodities or unknown_regions:
+        problems = []
+        if unknown_commodities:
+            problems.append(f"komoditas tidak dikenal: {sorted(unknown_commodities)}")
+        if unknown_regions:
+            problems.append(f"wilayah tidak dikenal: {sorted(unknown_regions)}")
+        if category_mismatches:
+            problems.append(f"tingkat harga/satuan tidak cocok dengan mapping: {sorted(category_mismatches)}")
+        raise _fail("Nama sumber tidak terpetakan; pipeline dihentikan. " + "; ".join(problems) + ".",
+                    "E-PRE-MAPPING")
+    if category_mismatches:
+        raise _fail("Tingkat harga atau satuan berbeda dari definisi mapping; pipeline dihentikan. "
+                    f"{sorted(category_mismatches)}.", "E-PRE-MAPPING")
+
+    out = df.copy()
+    out["commodity_id"] = [row["commodity_id"] for row in commodity_rows if row is not None]
+    out["commodity_name_canonical"] = [row["canonical_name"] for row in commodity_rows if row is not None]
+    out["region_id"] = [row["region_id"] for row in region_rows if row is not None]
+    out["region_name_canonical"] = [row["canonical_region_name"] for row in region_rows if row is not None]
+    out["price_level"] = [row["price_level_canonical"] for row in commodity_rows if row is not None]
+    out["unit"] = [row["unit"] for row in commodity_rows if row is not None]
+    out["is_commodity_modeling_target"] = [
+        _target_flag(row["is_modeling_target"], "commodity.is_modeling_target") for row in commodity_rows if row is not None
+    ]
+    out["is_region_modeling_target"] = [
+        _target_flag(row["is_modeling_target"], "region.is_modeling_target") for row in region_rows if row is not None
+    ]
+    out["series_id"] = [f"{commodity}__{region}__{level}"
+                         for commodity, region, level in zip(out["commodity_id"], out["region_id"], out["price_level"])]
+    return out
+
+
+def filter_scope(df: pd.DataFrame, data_spec_config: Mapping[str, Any]) -> ScopeFilterResult:
+    """Pertahankan hanya identitas kanonis target yang ditetapkan dalam ``data_spec_config['scope']``.
+
+    Data harus lebih dulu dipetakan lewat :func:`map_source_names`. Baris di luar cakupan dibuang dengan laporan
+    jumlah sebelum/sesudah dan satu alasan utama per baris; tidak ada pencocokan nama bebas di tahap filter.
+    """
+    if not isinstance(data_spec_config, Mapping) or not isinstance(data_spec_config.get("scope"), Mapping):
+        raise _fail("data_spec_config harus memuat objek scope yang valid.", "E-PRE-SCOPE")
+    scope = data_spec_config["scope"]
+    required_scope = ("commodities", "region_id", "price_level", "unit")
+    missing = [key for key in required_scope if key not in scope]
+    if missing:
+        raise _fail(f"Konfigurasi scope tidak memuat kunci wajib: {missing}.", "E-PRE-SCOPE")
+    required_columns = ("commodity_id", "region_id", "price_level", "unit",
+                        "is_commodity_modeling_target", "is_region_modeling_target", "series_id")
+    missing_columns = [column for column in required_columns if column not in df.columns]
+    if missing_columns:
+        raise _fail(f"Data belum dipetakan atau kolom identitas tidak lengkap: {missing_columns}.", "E-PRE-SCOPE")
+
+    if isinstance(scope["commodities"], (str, bytes)):
+        raise _fail("scope.commodities harus berupa koleksi ID, bukan string tunggal.", "E-PRE-SCOPE")
+    try:
+        configured_commodities = list(scope["commodities"])
+    except TypeError:
+        raise _fail("scope.commodities harus berupa koleksi ID.", "E-PRE-SCOPE") from None
+    if not configured_commodities:
+        raise _fail("scope.commodities tidak boleh kosong.", "E-PRE-SCOPE")
+    commodity_ids = {_key(value) for value in configured_commodities}
+    region_id, price_level, unit = (_key(scope[key]) for key in ("region_id", "price_level", "unit"))
+    expected_series = df.apply(
+        lambda row: f"{row['commodity_id']}__{row['region_id']}__{row['price_level']}", axis=1
+    )
+    mismatched = expected_series.map(_key).ne(df["series_id"].map(_key))
+    if mismatched.any():
+        details = [
+            f"baris {position + 1} (indeks {df.index[position]!r}): series_id={df.iloc[position]['series_id']!r}, "
+            f"identitas=({df.iloc[position]['commodity_id']!r}, {df.iloc[position]['region_id']!r}, "
+            f"{df.iloc[position]['price_level']!r}), diharapkan={expected_series.iloc[position]!r}"
+            for position in range(len(df)) if bool(mismatched.iloc[position])
+        ]
+        raise _fail("series_id tidak konsisten dengan identitas kanonis: " + "; ".join(details) + ".",
+                    "E-PRE-SCOPE")
+    commodity_target = df["is_commodity_modeling_target"].map(
+        lambda value: _target_flag(value, "is_commodity_modeling_target")
+    )
+    region_target = df["is_region_modeling_target"].map(
+        lambda value: _target_flag(value, "is_region_modeling_target")
+    )
+    keep = (
+        commodity_target & region_target &
+        df["commodity_id"].map(_key).isin(commodity_ids) & df["region_id"].map(_key).eq(region_id) &
+        df["price_level"].map(_key).eq(price_level) & df["unit"].map(_key).eq(unit)
+    )
+
+    reasons: dict[str, int] = {}
+    for position in range(len(df)):
+        if bool(keep.iloc[position]):
+            continue
+        row = df.iloc[position]
+        if not bool(commodity_target.iloc[position]):
+            reason = "commodity_not_modeling_target"
+        elif not bool(region_target.iloc[position]):
+            reason = "region_not_modeling_target"
+        elif _key(row["commodity_id"]) not in commodity_ids:
+            reason = "commodity_outside_scope"
+        elif _key(row["region_id"]) != region_id:
+            reason = "region_outside_scope"
+        elif _key(row["price_level"]) != price_level:
+            reason = "price_level_outside_scope"
+        else:
+            reason = "unit_outside_scope"
+        reasons[reason] = reasons.get(reason, 0) + 1
+
+    filtered = df.loc[keep].copy()
+    report = ScopeFilterReport(
+        rows_before=len(df), rows_after=len(filtered), rows_excluded=len(df) - len(filtered),
+        excluded_by_reason=dict(sorted(reasons.items())),
+    )
+    return ScopeFilterResult(filtered, report)

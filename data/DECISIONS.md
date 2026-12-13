@@ -414,3 +414,12 @@ Dampak (baris/seri terdampak): Tidak ada perubahan pada data/raw/ maupun skema m
 Tertunda: m-4 pada data_loader (retrieved_at tanpa zona di manifest, kini selaras dengan aturan C-3 di preprocessing tetapi belum diperketat di data_loader); R-09 (NFKD pada nama kolom non-Latin dan karakter U+00AD/U+200E/U+200F tidak dibuang).
 Versi spesifikasi: data-specification.md 0.2.2 -> 0.2.3; task-breakdown 0.2.5 -> 0.2.6.
 ```
+
+### T3.3 corrective — format angka ambigu (2026-12-13)
+
+```text
+[2026-12-13] Keputusan pemilik proyek: titik hanya sah sebagai pemisah ribuan dengan kelompok tiga digit; koma adalah pemisah desimal. Token bertitik dengan pengelompokan tidak valid (contoh 14.25) ditolak dengan DataValidationError; parser tidak menebak titik desimal. Menggantikan aturan parsing ambigu pada data-specification.md §5.2. Nilai mentah tetap dipertahankan.
+Implementasi corrective: filter_scope juga menolak series_id yang tidak sama dengan gabungan commodity_id, region_id, dan price_level; tidak memperbaiki otomatis.
+Dampak: tidak ada perubahan data/raw, mapping, atau konfigurasi.
+Versi spesifikasi: data-specification.md 0.2.3 -> 0.2.4.
+```

@@ -6,6 +6,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 
 ## [Belum dirilis]
 
+### 2026-12-13
+- **Preprocessing B (T3.3):** `parse_price_column` mem-parse harga Indonesia ke `float64` dengan token missing eksplisit, mempertahankan kolom mentah, menolak nilai tak terparse, dan mengembalikan peringatan yang dapat ditelusuri untuk pola titik mencurigakan. `map_source_names` mencocokkan mapping dengan `casefold()` tanpa menimpa label sumber dan membuat identitas/`series_id` kanonis; `filter_scope` memakai ID dari konfigurasi dan melaporkan jumlah baris per alasan. 498 tes lulus; `verify_raw_manifest.py` PASS untuk 7 berkas. Tidak ada data raw yang diproses atau diubah, dan mapping/konfigurasi tidak diubah.
+
 ### 2026-12-12
 - **Lingkungan (T0.1):** struktur direktori fondasi dibuat; `requirements.txt` dipin (lihat README untuk versi Python/pustaka); `pytest.ini` dengan penanda `leakage`, `unit`, `integration`, `architecture`.
 - **Spesifikasi:** `docs/ml-specification.md` v0.2.1 (kontrak `ForecastSpec` dengan `train_price_min/max`, `MAE_macro`, T06, alarm leakage); keputusan OML-08 (persetujuan pemilik proyek untuk eksperimen akademik lokal; bukan kelulusan Gerbang 0 formal).
