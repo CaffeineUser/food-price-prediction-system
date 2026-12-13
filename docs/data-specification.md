@@ -1,6 +1,6 @@
 # Data Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.2 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
+> **Status:** Spesifikasi v0.2.3 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
 > **Dokumen induk:** `project-overview.md`
 > **Tanggal penyusunan:** 10 Desember 2026 (diperbarui 11 Desember 2026)
 > **Fungsi dokumen:** Kontrak data antara tahap pengumpulan, preprocessing, pelatihan, evaluasi, dan inferensi aplikasi Gradio. Seluruh kode di `src/` harus mengikuti dokumen ini; jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan perubahan (lihat Bagian 12 dan `data/DECISIONS.md`).
@@ -225,7 +225,9 @@ metadata = {
 - **Format internal:** ISO 8601 `YYYY-MM-DD`, dtype `datetime64[ns]` di pandas (dinormalisasi ke tengah malam). **[WAJIB]**
 - **Format sumber** (mis. `DD/MM/YYYY`, nama bulan Indonesia seperti "Agu", "Okt", "Des") **di-parse dengan format eksplisit**, bukan `dayfirst` tebakan. Tabel nama bulan Indonesia: `Jan, Feb, Mar, Apr, Mei, Jun, Jul, Agu/Agt, Sep, Okt/Nov, Des`. Tanggal yang gagal di-parse **menghentikan** pipeline dan dilaporkan; tidak boleh diubah menjadi `NaT` lalu dibuang diam-diam.
 - Tanggal diasumsikan zona `Asia/Jakarta` (WIB), tanpa komponen jam.
-- Tanggal di masa depan relatif terhadap `retrieved_at` dianggap tidak valid.
+- Tanggal di masa depan relatif terhadap `retrieved_at` dianggap tidak valid (hari yang sama dengan `retrieved_at` sah). Perbandingan berdasarkan tanggal kalender Asia/Jakarta.
+- Aturan `retrieved_at` (keputusan pemilik proyek, 2026-12-12): `YYYY-MM-DD` diterima sebagai tanggal kalender Asia/Jakarta; datetime ISO 8601 dengan offset diterima dan dikonversi ke Asia/Jakarta; datetime yang memuat waktu tanpa zona waktu ditolak; `None`/`NaN`/`NaT` dan nilai tak valid ditolak. Kegagalan: `DataValidationError` berkode `E-PRE-DATE`.
+- Tanggal sumber yang memuat komponen waktu dinormalisasi ke tengah malam (setara `.dt.normalize()`) sebelum validasi masa depan; kolom mentah dipertahankan. Tahun di luar rentang `datetime64[ns]` (1677-09-21..2262-04-11) ditolak dengan galat bertipe, bukan dibuang.
 
 ### 5.2 Harga
 
@@ -382,8 +384,8 @@ Urutan eksekusi **tetap**; setiap langkah berupa fungsi murni yang dapat diuji d
 | # | Langkah | Aturan |
 |---|---|---|
 | 1 | **Muat raw** | Baca dengan `dtype=str` agar tidak ada konversi diam-diam; catat jumlah baris |
-| 2 | **Normalisasi nama kolom** | Huruf kecil, spasi → `_`, hapus diakritik/spasi ganda; petakan ke skema Lapisan 1 |
-| 3 | **Bersihkan teks** | `strip()`, ganti spasi non-breaking, samakan huruf besar/kecil untuk nama komoditas/wilayah |
+| 2 | **Normalisasi nama kolom** | Huruf kecil, spasi → `_`, hapus diakritik/spasi ganda; petakan ke skema Lapisan 1 (T3.2: hanya penggantian nama murni `komoditas`→`commodity_name_source` dan `wilayah`→`region_name_source`; field lain diturunkan dari mapping/manifest pada langkah 5–7) |
+| 3 | **Bersihkan teks** | `strip()`, ganti spasi non-breaking; pencocokan nama komoditas/wilayah tanpa membedakan huruf besar/kecil memakai kunci `casefold()` pada langkah 6 (label asli/kanonis mapping tidak ditimpa) |
 | 4 | **Parse tanggal** | Format eksplisit (Bagian 5.1); gagal → BLOCK |
 | 5 | **Parse harga** | Aturan Bagian 5.2; token hilang → `NaN`; konversi float64 |
 | 6 | **Petakan komoditas/wilayah** | Melalui `commodity_mapping.csv`; tak dikenal → BLOCK |
@@ -558,3 +560,4 @@ Checklist kriteria Gerbang 0:
 | 0.2 | 2026-12-11 | Rekonsiliasi Gerbang 0 terhadap kondisi aktual: penetapan `OD-01`–`OD-04` (dengan catatan PENDING verifikasi resmi & lisensi tertulis), struktur aktual `data/raw/*.csv`, perluasan skema `MANIFEST.csv`, pemetaan terpisah Kementan vs PIHPS BI, serta pembaruan `V18` dan `data_spec_config.yaml` |
 | 0.2.1 | 2026-12-11 | Pencatatan keputusan pemilik proyek (11 Desember 2026): pengecualian penggunaan terbatas eksperimen akademik lokal (`APPROVED BY PROJECT OWNER`), pemisahan status Gerbang 0 (`NOT VERIFIED` pada lisensi formal & sinkronisasi Kementan–Bapanas), proteksi `.gitignore`, serta status `SIAP EDA DENGAN PEMBATASAN` |
 | 0.2.2 | 2026-12-12 | Penambahan aturan snapshot beririsan (`registered_overlap`) dan validasi metadata pendaftaran terhadap isi berkas dan mapping pada §2.4 (perluasan KK-04; lihat `DECISIONS.md`). Tidak ada perubahan skema manifest 22 kolom maupun cakupan data |
+| 0.2.3 | 2026-12-12 | Klarifikasi hasil keputusan pemilik proyek untuk T3.2: aturan `retrieved_at`, normalisasi tengah malam, tahun di luar rentang (§5.1); pencocokan `casefold()` (§9 langkah 3) dan cakupan pemetaan kolom T3.2 (§9 langkah 2). Tidak ada perubahan skema atau cakupan data |
