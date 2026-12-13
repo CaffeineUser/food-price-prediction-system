@@ -7,6 +7,11 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-13
+- **Preprocessing C (T3.4):** deduplikasi aman berbasis provenance, invalidasi harga nonpositif, dan penandaan outlier harian tanpa mengubah harga; `step_log` mencatat penghapusan, invalidasi, provenance gabungan, flag, dan pasangan gap.
+- Verifikasi T3.4: 520 tes lulus; `verify_raw_manifest.py` PASS untuk 7 berkas.
+- **T3.4 corrective:** klasifikasikan tanggal-only, timestamp ber-offset, dan datetime naif sebelum membandingkan provenance; tambah validasi tie/gap tanggal lokal dan tes regresi.
+
+### 2026-12-13
 - **Preprocessing B (T3.3):** `parse_price_column` mem-parse harga Indonesia ke `float64` dengan token missing eksplisit, mempertahankan kolom mentah, menolak nilai tak terparse, dan mengembalikan peringatan yang dapat ditelusuri untuk pola titik mencurigakan. `map_source_names` mencocokkan mapping dengan `casefold()` tanpa menimpa label sumber dan membuat identitas/`series_id` kanonis; `filter_scope` memakai ID dari konfigurasi dan melaporkan jumlah baris per alasan. 498 tes lulus; `verify_raw_manifest.py` PASS untuk 7 berkas. Tidak ada data raw yang diproses atau diubah, dan mapping/konfigurasi tidak diubah.
 
 ### 2026-12-12

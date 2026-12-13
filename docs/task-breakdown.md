@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.6 (direkonsiliasi terhadap kondisi aktual pada 2026-12-11: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; fase P0 `src/`/`venv`, preprocessing produksi `T3.1`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
+> **Status:** v0.2.8 (direkonsiliasi terhadap kondisi aktual pada 2026-12-13: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.4` selesai; fase P0 `src/`/`venv`, preprocessing produksi `T3.5`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2), `ml-specification.md` (v0.1), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -454,23 +454,31 @@ JALUR PARALEL:
   - [x] Fungsi tanpa I/O *(tes AST: tanpa impor `os`/`pathlib`/`io`/`csv`, tanpa `open`, `read_csv`, `now`/`today`)*
 
 ### T3.3 — Preprocessing B: parse harga, pemetaan, saring cakupan
-- [ ] **T3.3** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.2, T1.5 | **Paralel:** Tidak
+- [x] **T3.3** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.2, T1.5 | **Paralel:** Tidak
 - **Tujuan:** Langkah 5–7.
 - **Langkah:** Parse harga (hapus `Rp`/spasi/titik ribuan, koma → titik, float64); token hilang (`""`, `-`, `–`, `N/A`, `NA`, `null`) → NaN; peringatan pola ganda `14.250` vs `14.25`; petakan via `commodity_mapping.csv`/`region_mapping.csv` (nama tak dikenal → BLOCK); saring hanya `series_id` yang diputuskan.
 - **Target:** `src/preprocessing.py`
 - **Output:** Fungsi murni langkah 5–7.
 - **DoD:**
-  - [ ] Nilai `0` tidak diperlakukan sebagai token hilang otomatis
-  - [ ] Nama tak terpetakan menghentikan pipeline dengan daftar nama
+  - [x] Nilai `0` tidak diperlakukan sebagai token hilang otomatis *(tes parse: hasil `0.0`; validasi harga nol tetap T3.4)*
+  - [x] Nama tak terpetakan menghentikan pipeline dengan daftar nama *(tes commodity/wilayah; pencocokan `casefold()` dan duplikasi ambigu)*
+  - [x] Mapping mempertahankan label sumber dan menghasilkan identitas kanonis `commodity_id`, `region_id`, `price_level`, `unit`, dan `series_id`; kategori tingkat harga/satuan yang berbeda ditolak
+  - [x] Filter memakai ID kanonis dan konfigurasi scope, serta melaporkan jumlah sebelum/sesudah dan baris yang dikeluarkan per alasan
+  - [x] Parsing harga menghasilkan `float64`, memetakan token missing, menolak teks tak valid, mempertahankan nilai mentah, dan memberi peringatan yang dapat ditelusuri untuk pola angka mencurigakan
+  - [x] Fungsi transformasi tidak melakukan I/O; mapping/config diterima dari pemanggil
 
 ### T3.4 — Preprocessing C: deduplikasi dan nilai tidak valid
-- [ ] **T3.4** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.3 | **Paralel:** Tidak
+- [x] **T3.4** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.3 | **Paralel:** Tidak
 - **Tujuan:** Langkah 8–9 (data-spec §6, §7.3).
-- **Langkah:** Duplikat identik → satu; duplikat konflik → **tidak dirata-rata**: selidiki (versi pengambilan terbaru / sub-komoditas tersamar / `invalid_removed` + `DECISIONS.md`); harga ≤ 0 atau non-numerik → NaN + `invalid_removed`; outlier hanya **ditandai** (`outlier_flag`), lonjakan nyata tidak dibuang; `assert` `(date, series_id)` unik.
+- **Langkah:** Duplikat identik → satu; harga sama dengan beda provenance → pilih `retrieved_at` terbaru dan log seluruh provenance; harga berbeda atau metadata ambigu → BLOCK; harga ≤ 0 → NaN + `invalid_removed`; teks tak dikenal tetap BLOCK oleh T3.3; outlier berurutan kalender hanya **ditandai** (`outlier_flag`) memakai threshold konfigurasi, tanpa mengubah harga; `assert` `(date, series_id)` unik.
 - **Target:** `src/preprocessing.py`
 - **Output:** Fungsi murni langkah 8–9 dengan `step_log` jumlah baris terdampak.
 - **DoD:**
-  - [ ] Jumlah baris sebelum/sesudah setiap langkah dilaporkan (FR-PRE-006)
+  - [x] Jumlah baris sebelum/sesudah setiap langkah dilaporkan (FR-PRE-006)
+  - [x] Konflik harga tidak dirata-rata/dipilih otomatis; metadata ambigu dihentikan
+  - [x] Nilai nonpositif ditandai `invalid_removed`; kegagalan parse T3.3 tetap fail-closed
+  - [x] Outlier dan pasangan tanggal berlubang dicatat tanpa mengubah harga
+  - [x] Hasil unik pada `(date, series_id)`; input tetap; hasil deterministik
 
 ### T3.5 — Preprocessing D: reindex harian, diagnosis celah, imputasi terbatas, segmentasi
 - [ ] **T3.5** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T3.4 | **Paralel:** Tidak
@@ -1283,3 +1291,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.4 | 2026-12-12 | Perbaikan korektif `T3.1` setelah review independen: `registered_overlap`, pengecekan disk pada registrasi ulang, validasi metadata terhadap isi CSV dan mapping, validasi baris manifest dan batas path; perluasan KK-04 dicatat di `DECISIONS.md`. T3.1 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
 | 0.2.5 | 2026-12-12 | Penyelesaian `T3.2` (`src/preprocessing.py`: `normalize_column_names`, `normalize_text`, `parse_date_column`; `tests/unit/test_preprocessing.py`). Tidak ada perubahan dependensi atau urutan |
 | 0.2.6 | 2026-12-12 | Perbaikan korektif `T3.2` setelah review independen (R-01..R-08) dan keputusan pemilik proyek C-1..C-4; `map_columns_to_layer1` ditambahkan. T3.2 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
+| 0.2.7 | 2026-12-13 | Penyelesaian T3.3: parsing harga eksplisit dengan peringatan pola, mapping casefold berbasis tabel tanpa menimpa label sumber, serta filter scope berbasis ID dengan laporan jumlah. Tes unit; tidak ada perubahan mapping, konfigurasi, raw data, dependensi, atau urutan |
+| 0.2.8 | 2026-12-13 | Penyelesaian T3.4: deduplikasi provenance, invalidasi harga nonpositif, penandaan outlier harian berurutan, validasi keunikan, dan `step_log`; 520 tes lulus; raw manifest PASS |
