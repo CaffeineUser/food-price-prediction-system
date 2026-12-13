@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.4 (direkonsiliasi terhadap kondisi aktual pada 2026-12-11: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; fase P0 `src/`/`venv`, preprocessing produksi `T3.1`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
+> **Status:** v0.2.6 (direkonsiliasi terhadap kondisi aktual pada 2026-12-11: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; fase P0 `src/`/`venv`, preprocessing produksi `T3.1`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2), `ml-specification.md` (v0.1), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -444,14 +444,14 @@ JALUR PARALEL:
 ## E3.2 — Preprocessing (fungsi murni, urutan tetap)
 
 ### T3.2 — Preprocessing A: muat, normalisasi, parse tanggal
-- [ ] **T3.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 *(status formal `PARTIAL / PENDING`; tidak menghalangi pekerjaan lokal berdasarkan OML-08, bukan kelulusan Gerbang 0)* | **Paralel:** Ya (dengan T3.1)
+- [x] **T3.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T1.7 *(status formal `PARTIAL / PENDING`; tidak menghalangi pekerjaan lokal berdasarkan OML-08, bukan kelulusan Gerbang 0)* | **Paralel:** Ya (dengan T3.1)
 - **Tujuan:** Langkah 1–4 data-spec §9.
 - **Langkah:** Muat `dtype=str`; normalisasi nama kolom dan teks (strip, spasi non-breaking, huruf); parse tanggal dengan **format eksplisit** dan tabel bulan Indonesia (Jan…Des, Agu/Agt, Okt); tanggal gagal parse atau tanggal masa depan relatif `retrieved_at` → BLOCK (bukan `NaT` dibuang diam-diam).
 - **Target:** `src/preprocessing.py`
 - **Output:** Fungsi murni langkah 1–4.
 - **DoD:**
-  - [ ] Tidak ada `dayfirst` tebakan; kegagalan menyebut contoh baris
-  - [ ] Fungsi tanpa I/O
+  - [x] Tidak ada `dayfirst` tebakan; kegagalan menyebut contoh baris *(tes: `dayfirst` tidak ada di signature maupun sumber; galat memuat jumlah, nomor baris, indeks, dan nilai mentah)*
+  - [x] Fungsi tanpa I/O *(tes AST: tanpa impor `os`/`pathlib`/`io`/`csv`, tanpa `open`, `read_csv`, `now`/`today`)*
 
 ### T3.3 — Preprocessing B: parse harga, pemetaan, saring cakupan
 - [ ] **T3.3** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.2, T1.5 | **Paralel:** Tidak
@@ -1281,3 +1281,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.2 | 2026-12-12 | Penyelarasan prasyarat Fase P3 dengan OML-08 (ml-spec v0.2.1, `DECISIONS.md` Bagian 4): kalimat "dimulai setelah Gerbang 0 lulus" diganti; `T3.1` dan `T3.2` memberi catatan bahwa dependensi `T1.7` berstatus `PARTIAL / PENDING` tidak menghalangi pekerjaan lokal; `T3.12` menegaskan Gerbang 1 wajib `PASS` per komoditas sebelum pemodelan data riil. Status `T1.7` dan Gerbang 0 formal tidak berubah; urutan dan dependensi lain tidak diubah |
 | 0.2.3 | 2026-12-12 | Penyelesaian `T3.1` (`src/data_loader.py`, tes unit); KK-04 diputuskan (lokasi raw datar, `train prepare` read-only secara bawaan, pendaftaran eksplisit); teks `T3.1` dikoreksi dari `data/raw/<sumber>/` menjadi `data/raw/` datar |
 | 0.2.4 | 2026-12-12 | Perbaikan korektif `T3.1` setelah review independen: `registered_overlap`, pengecekan disk pada registrasi ulang, validasi metadata terhadap isi CSV dan mapping, validasi baris manifest dan batas path; perluasan KK-04 dicatat di `DECISIONS.md`. T3.1 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
+| 0.2.5 | 2026-12-12 | Penyelesaian `T3.2` (`src/preprocessing.py`: `normalize_column_names`, `normalize_text`, `parse_date_column`; `tests/unit/test_preprocessing.py`). Tidak ada perubahan dependensi atau urutan |
+| 0.2.6 | 2026-12-12 | Perbaikan korektif `T3.2` setelah review independen (R-01..R-08) dan keputusan pemilik proyek C-1..C-4; `map_columns_to_layer1` ditambahkan. T3.2 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
