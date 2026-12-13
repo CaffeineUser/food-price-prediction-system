@@ -481,21 +481,24 @@ JALUR PARALEL:
   - [x] Hasil unik pada `(date, series_id)`; input tetap; hasil deterministik
 
 ### T3.5 — Preprocessing D: reindex harian, diagnosis celah, imputasi terbatas, segmentasi
-- [ ] **T3.5** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T3.4 | **Paralel:** Tidak
+- [x] **T3.5** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T3.4 | **Paralel:** Tidak
 - **Tujuan:** Langkah 10–13; kalender harian penuh dengan celah eksplisit.
-- **Langkah:** `pd.date_range(freq="D")` per seri, hari tanpa baris → `missing`; diagnosis celah (data-spec §7.1: persentase hilang, panjang celah median/p90/maks, pola akhir pekan/libur/temporal/lintas komoditas); `ffill(limit=3)` **hanya** untuk pola A/B dengan `is_imputed=True`, `obs_status=imputed_ffill` (keputusan akhir OD-06 di T3.11); hitung `gap_length`; segmentasi pada celah > 7 hari (segmen < 60 hari tidak dipakai). **Dilarang** interpolasi, `bfill`, mean/median global.
+- **Langkah:** `pd.date_range(freq="D")` per seri; hanya tanggal tanpa baris sumber menjadi `missing` (baris sumber bertoken harga kosong berstatus `source_missing`); diagnosis celah (data-spec §7.1: persentase hilang, panjang celah median/p90/maks, pola akhir pekan/libur/temporal/lintas komoditas); `ffill(limit=3)` **hanya** untuk pola A/B dengan `is_imputed=True`, `obs_status=imputed_ffill` sesuai OD-06 final (2026-12-12); hitung `gap_length`; segmentasi pada celah > 7 hari (segmen < 60 hari tidak dipakai). **Dilarang** interpolasi, `bfill`, mean/median global.
 - **Target:** `src/preprocessing.py`
 - **Output:** DataFrame Lapisan 1 dan ringkasan diagnosis celah.
 - **DoD:**
-  - [ ] Tidak ada nilai yang diisi di luar `ffill` terbatas
-  - [ ] Seluruh kolom Lapisan 1 (data-spec §4.2) terisi sesuai tipe
+  - [x] T3.5-A — Reindex kalender harian dan diagnosis gap: PASS (verifikasi independen Model High)
+  - [x] T3.5-B — Klasifikasi pola gap dan imputasi kausal: PASS WITH NOTES (verifikasi independen Model High); baca/salin `DataFrame.attrs["imputation_rejections"]` sebelum transformasi downstream
+  - [x] T3.5-C — Segmentasi dan metadata kelayakan: PASS WITH NOTES (verifikasi independen Model High); orchestrator pipeline belum tersedia dan assertion dtype setiap field metadata belum eksplisit
+  - [x] Tidak ada imputasi di luar `ffill(limit=3)` kausal per gap yang memenuhi aturan
+  - [x] Kolom Layer 1 mengikuti kontrak data-spec §4.2; metadata segmen dikeluarkan terpisah
 
 ## E3.3 — Kualitas
 
 ### T3.6 — `quality.py`: pemeriksaan V01–V18
 - [ ] **T3.6** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T3.5 | **Paralel:** Tidak
 - **Tujuan:** Audit otomatis dengan tingkat BLOCK/WARN (FR-DAT-004–008).
-- **Langkah:** Implementasikan V01–V18 sesuai data-spec §8.1 (manifest/sha256, kolom wajib, tanggal, mapping, satu level/unit per seri, unik, harga > 0, kalender kontinu, ambang hilang, celah maks, rentang minimum, lonjakan, konstan, breakpoint, imputasi, staleness, konsistensi antarkomoditas, cross-check bulanan data.go.id bila tersedia); modul hanya **melaporkan**, tidak mengubah data.
+- **Langkah:** Implementasikan V01–V18 sesuai data-spec §8.1 (manifest/sha256, kolom wajib, tanggal, mapping, satu level/unit per seri, unik, harga > 0, kalender kontinu, ambang hilang, celah maks, rentang minimum, lonjakan, konstan, breakpoint, imputasi, staleness, konsistensi antarkomoditas, dan V18 berupa pembandingan deskriptif dengan PIHPS Bank Indonesia). PIHPS BI hanya pembanding sekunder, bukan *ground truth* atau data latih. Jalankan perbandingan hanya bila wilayah, tingkat harga, satuan, komoditas/varian, dan tanggal pengamatan benar-benar sebanding; jangan mencocokkan varian secara otomatis atau menganggap selisih harga sebagai kesalahan Kementan. Modul hanya **melaporkan**, tidak mengubah data.
 - **Target:** `src/quality.py`
 - **Output:** `run_checks(df, cfg) -> QualityReport`.
 - **DoD:**
@@ -540,19 +543,19 @@ JALUR PARALEL:
 - **Tujuan:** Pemeriksaan manual sekali per seri (`data-spec` §8.2) dan pelaksanaan `docs/eda-plan.md`.
 - **Langkah:** Plot seri penuh, per tahun, histogram; cek acak ≥ 20 titik (stratifikasi per tahun) terhadap tampilan situs sumber; tinjau 10 lonjakan terbesar, V12/V13/V14, dan 10 celah terpanjang; bandingkan secara deskriptif terhadap PIHPS BI (bukan *ground truth*, tanpa penggabungan); tandai Desember 2026 sebagai periode parsial. EDA dijalankan *read-only* di notebook **tanpa logika produksi** (DR-06).
 - **Target:** `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, `data/reports/eda/metrics/`
-- **Output:** Temuan EDA dan grafik/metrik terdokumentasi pada lokasi baku (`VIZ-01`–`VIZ-07`, 16 berkas metrik, dan `63/63` titik spot-check `MATCH`). *(Catatan: penguncian keputusan `OD-05`/`OD-06` di `data/DECISIONS.md` tetap menjadi cakupan `T3.11` sebelum `Gerbang 1` `T3.12`.)*
+- **Output:** Temuan EDA dan grafik/metrik terdokumentasi pada lokasi baku (`VIZ-01`–`VIZ-07`, 16 berkas metrik, dan `63/63` titik spot-check `MATCH`). *(OD-06 telah final pada 2026-12-12: `ffill(limit=3)` kausal per celah dan `nan_tolerance_in_window=0`; T3.11 tetap menangani OD-02/OD-05.)*
 - **DoD:**
   - [x] Temuan (breakpoint V14, plateau V13, lonjakan nyata V12 vs salah input, Desember 2026 parsial, spot-check 21 tanggal / 63 poin) tercatat per seri pada `docs/eda-report.md`
   - [x] Hash `sha256` berkas `data/raw/` tidak berubah sebelum dan sesudah EDA (`scripts/verify_raw_manifest.py`: `PASS (7 file(s) verified)`)
 
-### T3.11 — Keputusan data final (OD-02, OD-05, OD-06)
+### T3.11 — Keputusan data final (OD-02, OD-05; OD-06 sudah ditetapkan)
 - [ ] **T3.11** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.7, T3.10 | **Paralel:** Tidak
 - **Tujuan:** Mengunci keputusan data **sebelum melihat metrik model**.
-- **Langkah:** Tetapkan cakupan wilayah final (OD-02/OD-08), ambang usia data (OD-05), penanganan celah dan toleransi jendela (OD-06); tulis di `DECISIONS.md` dengan format data-spec §12; bila sebagian komoditas gagal Gerbang 1, **revisi ruang lingkup eksplisit di `project-overview.md`**.
+- **Langkah:** Tetapkan cakupan wilayah final (OD-02/OD-08) dan ambang usia data (OD-05); OD-06 telah ditetapkan pada 2026-12-12 dan tidak menunggu T3.11. Catat keputusan baru di `DECISIONS.md` dengan format data-spec §12; bila sebagian komoditas gagal Gerbang 1, **revisi ruang lingkup eksplisit di `project-overview.md`**.
 - **Target:** `data/DECISIONS.md`, `docs/project-overview.md`
 - **Output:** Keputusan data terkunci.
 - **DoD:**
-  - [ ] OD-02, OD-05, OD-06 berstatus ditetapkan dengan alasan
+  - [ ] OD-02 dan OD-05 berstatus ditetapkan dengan alasan; OD-06 sudah ditetapkan (lihat `data/DECISIONS.md`)
 
 ### T3.12 — **[GERBANG 1]** Validasi kualitas data
 - [ ] **T3.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.8, T3.9, T3.10, T3.11 | **Paralel:** Tidak
@@ -1215,7 +1218,8 @@ Keputusan dari spesifikasi yang harus final pada fase tertentu:
 |---|---|
 | OD-01, OD-03, OD-04, OA-06 | T1.5 |
 | OD-02/OD-08 (sementara) | T1.5; final T3.11 |
-| OD-05, OD-06 | T3.11 |
+| OD-05 | T3.11 |
+| OD-06 | Final 2026-12-12 (`data/DECISIONS.md`): `ffill(limit=3)` kausal per celah, `nan_tolerance_in_window=0` |
 | OD-07 | T4.2 |
 | OML-01, OML-02, OML-05, OML-06, OML-07 | T5.7–T5.9 |
 | OML-08 (keputusan tata kelola, bukan fitur; **tidak ada task/fase baru**) | **Prasyarat dan batasan di P0 (T0.1)**; Gerbang 1 per komoditas tetap diputuskan di T3.12. Disetujui pemilik proyek untuk eksperimen akademik lokal (preprocessing, training, evaluasi model); **tidak** menjadikan Gerbang 0 formal `PASS` dan **tidak** mengizinkan publikasi/redistribusi dataset, data terproses, maupun artefak model |
