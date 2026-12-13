@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.8 (direkonsiliasi terhadap kondisi aktual pada 2026-12-13: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.4` selesai; fase P0 `src/`/`venv`, preprocessing produksi `T3.5`–`T3.9`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
+> **Status:** v0.2.9 (direkonsiliasi terhadap kondisi aktual pada 2026-12-13: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.10` selesai; fase P0 `src/`/`venv`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2), `ml-specification.md` (v0.1), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -533,13 +533,14 @@ JALUR PARALEL:
 ## E3.4 — Validasi dan keputusan
 
 ### T3.9 — Tes unit preprocessing dan kualitas
-- [ ] **T3.9** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T3.5, T3.6 | **Paralel:** Ya (dengan T3.8)
+- [x] **T3.9** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T3.5, T3.6 | **Paralel:** Ya (dengan T3.8)
 - **Tujuan:** Memastikan aturan data benar pada CSV fixture kecil.
 - **Langkah:** Tes parse harga/tanggal Indonesia; dedup identik vs konflik; invalid → NaN; reindex harian; `ffill` berhenti di limit 3; segmentasi pada celah > 7; `(date, series_id)` unik; determinisme dua kali jalan; perluas T16 ke `preprocessing` (tidak ada interpolasi/`bfill`/mean global); BLOCK pada tanggal tak ter-parse dan nama tak terpetakan.
 - **Target:** `tests/unit/test_preprocessing.py`, `tests/unit/test_quality.py`, `tests/fixtures/*.csv`
 - **Output:** Tes lulus.
 - **DoD:**
-  - [ ] Seluruh kasus di atas lulus; fixture mencakup format tanggal bulan Indonesia
+  - [x] Seluruh kasus di atas lulus; fixture mencakup format tanggal bulan Indonesia
+- **Catatan implementasi/verifikasi:** Bukti T3.9 tersebar di `test_preprocessing.py` (format eksplisit/nama bulan Indonesia dan tanggal gagal parse), `test_preprocessing_b.py` (parser harga dan mapping tak dikenal), `test_preprocessing_c.py` (deduplikasi konflik/identik, invalidasi, keunikan, determinisme), `test_preprocessing_d.py` (reindex harian, diagnosis, imputasi kausal, segmentasi), `test_preprocessing_t39.py` (CSV fixture, batas OD-06 per gap, serta guard T16 terhadap interpolasi/`bfill`/mean global), dan `test_quality.py` (BLOCK pada tanggal yang tidak kontinu/tidak valid). Tidak ada perubahan produksi untuk T3.9.
 
 ### T3.10 — Pemeriksaan manual dan EDA (`docs/eda-plan.md`)
 - [x] **T3.10** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T1.7 (`SIAP EDA DENGAN PEMBATASAN`), *(dijalankan secara read-only atas `data/raw/` sebelum `T3.8`)* | **Paralel:** Tidak
@@ -1300,3 +1301,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.6 | 2026-12-12 | Perbaikan korektif `T3.2` setelah review independen (R-01..R-08) dan keputusan pemilik proyek C-1..C-4; `map_columns_to_layer1` ditambahkan. T3.2 tetap `[x]`; tidak ada perubahan dependensi atau urutan |
 | 0.2.7 | 2026-12-13 | Penyelesaian T3.3: parsing harga eksplisit dengan peringatan pola, mapping casefold berbasis tabel tanpa menimpa label sumber, serta filter scope berbasis ID dengan laporan jumlah. Tes unit; tidak ada perubahan mapping, konfigurasi, raw data, dependensi, atau urutan |
 | 0.2.8 | 2026-12-13 | Penyelesaian T3.4: deduplikasi provenance, invalidasi harga nonpositif, penandaan outlier harian berurutan, validasi keunikan, dan `step_log`; 520 tes lulus; raw manifest PASS |
+| 0.2.9 | 2026-12-13 | Penyelesaian T3.9: tambah CSV fixture kecil dengan bulan Indonesia, bukti batas imputasi OD-06 dan guard anti-leakage T16 untuk preprocessing; 435 tes fokus dan 674 tes regresi lulus; raw manifest PASS |
