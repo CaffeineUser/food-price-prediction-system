@@ -1,0 +1,266 @@
+"""Read-only quality checks for Layer 1 data (T3.6)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from typing import Any
+
+import pandas as pd
+
+from src.raw_manifest import RawManifestVerification
+
+CHECK_IDS = tuple(f"V{i:02}" for i in range(1, 19))
+REQUIRED = {"date", "commodity_id", "commodity_name_source", "region_id", "region_name_source",
+            "price_level", "price_idr", "unit", "obs_status", "is_imputed", "gap_length", "source_name",
+            "source_file", "retrieved_at", "series_id"}
+KNOWN = REQUIRED | {"outlier_flag", "_quality_date"}
+
+
+@dataclass(frozen=True)
+class QualityContext:
+    reference_date: date | None = None
+    raw_manifest: RawManifestVerification | None = None
+    commodity_mapping: pd.DataFrame | None = None
+    region_mapping: pd.DataFrame | None = None
+    pihps_df: pd.DataFrame | None = None
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    check_id: str
+    status: str
+    severity: str
+    message: str
+    details: Any = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.check_id not in CHECK_IDS or self.status not in {"pass", "warn", "block", "not_evaluated"} or self.severity not in {"WARN", "BLOCK"}:
+            raise ValueError("CheckResult memiliki ID/status/severity tidak valid")
+        if (self.status == "block" and self.severity != "BLOCK") or (self.status == "warn" and self.severity != "WARN"):
+            raise ValueError("Kombinasi status dan severity bertentangan")
+
+
+@dataclass(frozen=True)
+class SeriesQualityReport:
+    series_id: str
+    checks: tuple[CheckResult, ...]
+    date_range: Any
+    gate_status: str
+    decisions: tuple[str, ...] = ()
+    observations: Any = field(default_factory=dict)
+    gaps: Any = field(default_factory=dict)
+    source: Any = field(default_factory=dict)
+    duplicates: Any = field(default_factory=dict)
+    price_stats: Any = field(default_factory=dict)
+    outliers_flagged: int = 0
+    breakpoints: Any = None
+
+    def __post_init__(self):
+        ids = tuple(c.check_id for c in self.checks)
+        if ids != CHECK_IDS:
+            raise ValueError("QualityReport harus memiliki V01-V18 tepat satu kali dan berurutan")
+        if self.gate_status not in {"PASS", "FAIL"}:
+            raise ValueError("gate_status harus PASS atau FAIL")
+
+
+@dataclass(frozen=True)
+class QualityReport:
+    series_reports: tuple[SeriesQualityReport, ...]
+
+
+def _check(cid, status, severity, message, details=None):
+    from types import MappingProxyType
+    frozen = MappingProxyType(dict(details or {})) if isinstance(details, dict) else details
+    return CheckResult(cid, status, severity, message, frozen)
+
+
+def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> QualityReport:
+    """Return an aggregate report with one quality report per series."""
+    ctx = context
+    data = df.copy(deep=True)
+    if "series_id" not in data:
+        raise ValueError("Layer 1 requiere series_id para generar QualityReport")
+    parsed = pd.to_datetime(data["date"], errors="coerce") if "date" in data else pd.Series(pd.NaT, index=data.index)
+    data["_quality_date"] = parsed.dt.normalize()
+    overall_ranges = {}
+    groups = list(data.groupby("series_id", sort=True, dropna=False))
+    reports = []
+    for sid, group in groups:
+        ds = group["_quality_date"].dropna()
+        overall_ranges[str(sid)] = (ds.min(), ds.max()) if len(ds) else (pd.NaT, pd.NaT)
+    valid_ranges = [r for r in overall_ranges.values() if not pd.isna(r[0])]
+    if len(valid_ranges) > 1:
+        intersection_start, intersection_end = max(x[0] for x in valid_ranges), min(x[1] for x in valid_ranges)
+        days = max(0, (intersection_end-intersection_start).days+1)
+        if days == 0: intersection_start = intersection_end = pd.NaT
+    else:
+        intersection_start = intersection_end = pd.NaT; days = 0
+    v17_details = {"compared_series": sorted(overall_ranges), "ranges": {k: [str(v[0].date()) if not pd.isna(v[0]) else None, str(v[1].date()) if not pd.isna(v[1]) else None] for k,v in overall_ranges.items()}, "intersection_start": None if pd.isna(intersection_start) else str(intersection_start.date()), "intersection_end": None if pd.isna(intersection_end) else str(intersection_end.date()), "intersection_days": days, "coverage": {k: (100*days/((v[1]-v[0]).days+1) if days and not pd.isna(v[0]) else 0.0) for k,v in overall_ranges.items()}}
+    invalid_range_count=sum(pd.isna(v[0]) for v in overall_ranges.values())
+    v17status="not_evaluated" if len(overall_ranges)<2 or invalid_range_count else ("pass" if all(v==valid_ranges[0] for v in valid_ranges) else "warn")
+    v17result=_check("V17",v17status,"WARN","Cross-series date range",v17_details)
+    for sid, g in data.groupby("series_id", sort=True, dropna=False):
+        checks = []
+        def add(status, sev, msg, det=None): checks.append(_check(f"V{len(checks)+1:02}", status, sev, msg, det))
+        m = ctx.raw_manifest if ctx else None
+        if m is None or not m.verification_completed or not m.directory_scan_completed: add("not_evaluated","BLOCK","Manifest verification unavailable or incomplete")
+        elif not m.manifest_available or not m.manifest_readable or m.errors or m.checked_file_count != m.expected_file_count or any(not f.file_exists or not f.manifest_entry_present or f.metadata_valid is not True for f in m.files): add("block","BLOCK","Raw manifest integrity failed", {"errors":m.errors})
+        else: add("pass","BLOCK","Raw manifest integrity passed")
+        missing=sorted(REQUIRED-set(g.columns)); unknown=sorted(set(g.columns)-KNOWN)
+        type_errors=[]
+        for col in set(g.columns)&REQUIRED:
+            if col == "date":
+                original=g[col]
+                date_only=original.map(lambda x: isinstance(x,str) and len(x.strip())==10 or isinstance(x,datetime) and x.time()==time(0,0) or isinstance(x,date) and not isinstance(x,datetime))
+                if g["_quality_date"].isna().any() or not date_only.all(): type_errors.append(col)
+                continue
+            if col=="price_idr":
+                if not pd.api.types.is_float_dtype(g[col]) and not g[col].isna().all(): type_errors.append(col)
+            elif col=="is_imputed":
+                if not pd.api.types.is_bool_dtype(g[col]): type_errors.append(col)
+            elif col=="gap_length":
+                if not pd.api.types.is_integer_dtype(g[col]): type_errors.append(col)
+            elif col in {"source_file","retrieved_at"}:
+                allowed_missing=g.obs_status.eq("missing") if "obs_status" in g else pd.Series(False,index=g.index)
+                if (g[col].isna() & ~allowed_missing).any(): type_errors.append(col)
+                values=g.loc[g[col].notna(),col]
+                if col=="source_file" and any(not isinstance(x,str) for x in values): type_errors.append(col)
+                if col=="retrieved_at":
+                    parsed_times=pd.to_datetime(values,errors="coerce",utc=True)
+                    if parsed_times.isna().any() or any(not isinstance(x,(str,pd.Timestamp,date)) for x in values): type_errors.append(col)
+                continue
+            elif g[col].isna().any() or any(not isinstance(x,str) for x in g[col]): type_errors.append(col)
+        add("block" if missing or unknown or type_errors else "pass","BLOCK","Layer 1 schema validation",{"missing":missing,"unknown":unknown,"invalid_types":sorted(type_errors)})
+        date_bad=g["_quality_date"].isna().any() or ctx is None or ctx.reference_date is None
+        future=False
+        if ctx and ctx.reference_date and "_quality_date" in g: future=(g["_quality_date"].dropna().dt.date > ctx.reference_date).any()
+        add("not_evaluated" if ctx is None or ctx.reference_date is None else ("block" if date_bad or future else "pass"),"BLOCK","Date validation",{"invalid":bool(g["_quality_date"].isna().any()),"future":bool(future)})
+        if not ctx or ctx.commodity_mapping is None or ctx.region_mapping is None:
+            add("not_evaluated","BLOCK","Commodity/region mapping unavailable")
+        else:
+            cm=ctx.commodity_mapping.to_dict("records"); rm=ctx.region_mapping.to_dict("records"); bad=[]
+            for ix,row in g.iterrows():
+                key=lambda x:str(x).strip().casefold()
+                c=[x for x in cm if key(x.get("source_name"))==key(row.get("source_name")) and key(x.get("commodity_name_source"))==key(row.get("commodity_name_source"))]
+                r=[x for x in rm if key(x.get("source_name"))==key(row.get("source_name")) and key(x.get("region_name_source"))==key(row.get("region_name_source"))]
+                if len(c)!=1 or len(r)!=1: bad.append({"row":int(ix),"reason":"unknown or ambiguous mapping"}); continue
+                cc,rr=c[0],r[0]
+                if (str(row.get("commodity_id"))!=str(cc.get("commodity_id")) or str(row.get("region_id"))!=str(rr.get("region_id")) or key(row.get("price_level"))!=key(cc.get("price_level_canonical")) or key(row.get("unit"))!=key(cc.get("unit"))): bad.append({"row":int(ix),"reason":"mapped id, level, or unit mismatch"})
+            add("block" if bad else "pass","BLOCK","Mapping validation",{"invalid_rows":bad})
+        bad5=("price_level" not in g or "unit" not in g or g.price_level.isna().any() or g.unit.isna().any() or g.price_level.nunique(dropna=True)!=1 or g.unit.nunique(dropna=True)!=1)
+        add("block" if bad5 else "pass","BLOCK","Price level/unit consistency",{})
+        dup=g.duplicated(["_quality_date","series_id"],keep=False).any() if "series_id" in g else False
+        add("block" if dup else "pass","BLOCK","Duplicate date-series keys",{"rows":g.index[g.duplicated(["_quality_date","series_id"],keep=False)].tolist() if dup else []})
+        v7bad=[]
+        v7_required={"obs_status","price_idr","is_imputed","source_file","retrieved_at"}
+        v7_missing=sorted(v7_required-set(g.columns))
+        if not v7_missing:
+            ordered=g.sort_values("_quality_date")
+            for i,r in ordered.iterrows():
+                st=r.obs_status; price=r.price_idr; source=r.get("source_file"); retrieved=r.get("retrieved_at")
+                hasprov=pd.notna(source) and bool(str(source).strip()) and pd.notna(retrieved) and bool(str(retrieved).strip())
+                bad=st not in {"observed","imputed_ffill","missing","source_missing","invalid_removed"}
+                numeric_price=pd.to_numeric(pd.Series([price]),errors="coerce").iloc[0]
+                bad |= st in ("observed","imputed_ffill") and (pd.isna(numeric_price) or numeric_price<=0)
+                bad |= st in ("missing","source_missing","invalid_removed") and not pd.isna(price)
+                flag=r.get("is_imputed",False)
+                bad |= pd.isna(flag) or flag != (st=="imputed_ffill")
+                bad |= st=="missing" and (pd.notna(source) or pd.notna(retrieved))
+                bad |= st in ("observed","imputed_ffill","source_missing","invalid_removed") and not hasprov
+                if st=="imputed_ffill":
+                    prev=ordered.loc[ordered["_quality_date"].eq(r["_quality_date"]-pd.Timedelta(days=1))]
+                    bad |= prev.empty
+                    if not prev.empty:
+                        provider=prev.iloc[-1]
+                        bad |= provider.obs_status not in {"observed","imputed_ffill"} or str(provider.source_file)!=str(source) or str(provider.retrieved_at)!=str(retrieved)
+                        cursor=provider
+                        while not bad and cursor.obs_status=="imputed_ffill":
+                            earlier=ordered.loc[ordered["_quality_date"].eq(cursor["_quality_date"]-pd.Timedelta(days=1))]
+                            if earlier.empty: bad=True; break
+                            cursor=earlier.iloc[-1]
+                            bad |= cursor.obs_status not in {"observed","imputed_ffill"} or str(cursor.source_file)!=str(source) or str(cursor.retrieved_at)!=str(retrieved)
+                        bad |= cursor.obs_status!="observed"
+                if bad: v7bad.append({"row":int(i),"status":st,"price_idr":None if pd.isna(price) else price,"is_imputed":r.get("is_imputed"),"source_file":None if pd.isna(source) else source,"retrieved_at":None if pd.isna(retrieved) else retrieved})
+        add("not_evaluated" if v7_missing else ("block" if v7bad else "pass"),"BLOCK","Price/status/provenance validity",{"missing_columns":v7_missing,"invalid_rows":v7bad})
+        days_n = 0
+        dmin, dmax = g["_quality_date"].min(), g["_quality_date"].max()
+        if pd.notna(dmin) and pd.notna(dmax): days_n = (dmax-dmin).days+1
+        complete_days = set(g["_quality_date"].dropna())
+        missing_days = [d for d in pd.date_range(dmin, dmax, freq="D") if d not in complete_days] if days_n else []
+        invalid_dates=g["_quality_date"].isna().any()
+        add("not_evaluated" if invalid_dates or not days_n else ("block" if missing_days else "pass"),"BLOCK","Calendar continuity",{"missing_dates":[str(d.date()) for d in missing_days],"calendar_days":days_n,"invalid_date_rows":g.index[g["_quality_date"].isna()].tolist()})
+        cats={s:int(g.loc[g.obs_status.eq(s),"_quality_date"].nunique()) if "obs_status" in g else 0 for s in ("missing","imputed_ffill","source_missing","invalid_removed")}
+        unavailable=int(g.loc[g.obs_status.isin(cats),"_quality_date"].nunique()) if "obs_status" in g and days_n else 0
+        miss_pct=unavailable/days_n if days_n else None; miss_limit=cfg.data_spec["gate"]["max_pct_missing_raw"]
+        category_overlap=bool(g.loc[g.obs_status.isin(cats)].groupby("_quality_date").obs_status.nunique().gt(1).any()) if "obs_status" in g else False
+        add("not_evaluated" if not days_n or "obs_status" not in g else ("block" if miss_pct>miss_limit else "pass"),"BLOCK","Raw observation availability",{"category_days":cats,"category_counts_may_overlap":category_overlap,"unavailable_days":unavailable,"calendar_days":days_n,"fraction":miss_pct,"threshold":miss_limit})
+        gap_values=pd.to_numeric(g.get("gap_length",pd.Series(dtype=float)),errors="coerce")
+        invalid_gaps=gap_values.isna().any()
+        max_gap=int(gap_values.max()) if len(gap_values) and pd.notna(gap_values.max()) else 0
+        gap_limit=cfg.data_spec["gate"]["max_calendar_gap_days"]
+        add("not_evaluated" if invalid_gaps else ("block" if max_gap>gap_limit else ("warn" if max_gap>7 else "pass")),"BLOCK" if invalid_gaps or max_gap>gap_limit else "WARN","Original maximum gap_length",{"max_gap_days":None if invalid_gaps else max_gap,"threshold":gap_limit,"invalid_rows":g.index[gap_values.isna()].tolist()})
+        min_days=cfg.data_spec["gate"]["min_calendar_days"]
+        add("not_evaluated" if not days_n else ("block" if days_n<min_days else "pass"),"BLOCK","Minimum calendar range",{"calendar_days":days_n,"minimum":min_days})
+        if "outlier_flag" not in g: add("not_evaluated","WARN","outlier_flag unavailable",{"threshold":cfg.data_spec["outlier"]["daily_change_flag_pct"]})
+        elif not pd.api.types.is_bool_dtype(g["outlier_flag"]): add("not_evaluated","WARN","outlier_flag has invalid type",{"invalid_rows":g.index[~g["outlier_flag"].map(lambda x:isinstance(x,(bool,)) or pd.isna(x))].tolist(),"threshold":cfg.data_spec["outlier"]["daily_change_flag_pct"]})
+        else:
+            flagged=g.loc[g.outlier_flag.fillna(False)]; add("warn" if len(flagged) else "pass","WARN","Preprocessing daily outlier flags",{"count":len(flagged),"dates":[str(x.date()) for x in flagged._quality_date],"threshold":cfg.data_spec["outlier"]["daily_change_flag_pct"]})
+        streak_limit=cfg.data_spec["outlier"]["constant_streak_warn_days"]; longest=run=0; prevday=prevprice=None; run_start=best_start=best_end=None
+        for _, row in g.sort_values("_quality_date").iterrows():
+            numeric_price=pd.to_numeric(pd.Series([row.get("price_idr")]),errors="coerce").iloc[0]
+            ok=row.get("obs_status")=="observed" and pd.notna(numeric_price) and numeric_price>0
+            day=row["_quality_date"]
+            if ok and prevday is not None and (day-prevday).days==1 and row.price_idr==prevprice: run+=1
+            elif ok: run=1; run_start=day
+            else: run=0
+            if run>longest: longest=run; best_start=run_start; best_end=day
+            prevday=day if ok else None; prevprice=numeric_price if ok else None
+        add("warn" if longest>=streak_limit else "pass","WARN","Observed constant-price streak",{"longest_days":longest,"start_date":str(best_start.date()) if best_start is not None else None,"end_date":str(best_end.date()) if best_end is not None else None,"threshold":streak_limit})
+        add("not_evaluated","WARN","Structural change threshold and minimum observations pending")
+        imp=cats["imputed_ffill"]; imp_pct=imp/days_n if days_n else None; imp_limit=cfg.data_spec["gate"]["max_pct_imputed"]
+        add("not_evaluated" if not days_n or "obs_status" not in g else ("block" if imp_pct>imp_limit else "pass"),"BLOCK","Imputation percentage",{"imputed_days":imp,"calendar_days":days_n,"fraction":imp_pct,"threshold":imp_limit})
+        add("not_evaluated","WARN","OD-05 freshness policy pending")
+        checks.append(v17result)
+        pihps=ctx.pihps_df if ctx else None
+        if pihps is None or pihps.empty:
+            add("not_evaluated","WARN","PIHPS comparison unavailable")
+        else:
+            cols={"date":"date" if "date" in pihps else "tanggal","commodity":"commodity_name_source" if "commodity_name_source" in pihps else "komoditas","region":"region_name_source" if "region_name_source" in pihps else "wilayah","level":"price_level" if "price_level" in pihps else "tingkat_harga","unit":"unit" if "unit" in pihps else "satuan","price":"price_idr" if "price_idr" in pihps else "harga_rp_kg"}
+            if any(col not in pihps for col in cols.values()): add("not_evaluated","WARN","PIHPS schema is not comparable")
+            else:
+                candidates=pihps.copy(); candidates["_d"]=pd.to_datetime(candidates[cols["date"]],errors="coerce").dt.normalize()
+                exact=candidates[(candidates["_d"].isin(g["_quality_date"])) & (candidates[cols["commodity"]].astype(str)==str(g.iloc[0].commodity_name_source)) & (candidates[cols["region"]].astype(str)==str(g.iloc[0].region_name_source)) & (candidates[cols["level"]].astype(str)==str(g.iloc[0].price_level)) & (candidates[cols["unit"]].astype(str)==str(g.iloc[0].unit))]
+                duplicate_dates=exact.loc[exact["_d"].duplicated(keep=False),"_d"].drop_duplicates()
+                exact=exact.loc[~exact["_d"].isin(duplicate_dates)]
+                if exact.empty: add("not_evaluated","WARN","No unambiguous comparable PIHPS observations",{"pairs":0,"ambiguous_dates":[str(d.date()) for d in duplicate_dates]})
+                else:
+                    primary_dupes=g.loc[g["_quality_date"].duplicated(keep=False),"_quality_date"].drop_duplicates()
+                    safe_g=g.loc[~g["_quality_date"].isin(primary_dupes)]
+                    pairs=safe_g.merge(exact,left_on="_quality_date",right_on="_d",suffixes=("_primary","_comparison"),validate="one_to_one")
+                    diffs=[]
+                    for _,pair in pairs.iterrows():
+                        a=pair.get("price_idr_primary",pair.get("price_idr")); b=pair.get(f"{cols['price']}_comparison",pair.get(cols["price"]))
+                        if pd.notna(a) and pd.notna(b): diffs.append({"date":str(pair["_quality_date"].date()),"primary_price":float(a),"comparison_price":float(b),"difference":float(a)-float(b)})
+                    add("pass" if len(diffs)==len(g) and len(duplicate_dates)==0 and len(primary_dupes)==0 else "warn","WARN","Descriptive PIHPS comparison",{"pairs":len(diffs),"primary_rows":len(g),"coverage_pct":100*len(diffs)/len(g),"ambiguous_dates":[str(d.date()) for d in duplicate_dates],"ambiguous_primary_dates":[str(d.date()) for d in primary_dupes],"differences":diffs,"interpretation":"Descriptive only; differences are not integrity failures"})
+        dates=g["_quality_date"].dropna(); date_range={"start":str(dates.min().date()) if len(dates) else None,"end":str(dates.max().date()) if len(dates) else None,"calendar_days":days_n}
+        statuses=g.obs_status if "obs_status" in g else pd.Series(dtype=object)
+        valid_prices=pd.to_numeric(g.price_idr,errors="coerce") if "price_idr" in g else pd.Series(dtype=float)
+        prices=valid_prices.dropna()
+        gaps_series=pd.to_numeric(g.gap_length,errors="coerce") if "gap_length" in g else pd.Series(dtype=float)
+        gap_lengths=[]; current=[]
+        for _, row in g.sort_values("_quality_date").iterrows():
+            gl=pd.to_numeric(pd.Series([row.get("gap_length")]),errors="coerce").iloc[0]
+            if pd.notna(gl) and gl>0: current.append(int(gl))
+            elif current: gap_lengths.append(max(current)); current=[]
+        if current: gap_lengths.append(max(current))
+        obs_counts={k:int(g.loc[statuses.eq(k),"_quality_date"].nunique()) for k in ("observed","missing","imputed_ffill","source_missing","invalid_removed")}
+        obs_counts["imputed"]=obs_counts["imputed_ffill"]
+        source_details={"name":sorted(str(x) for x in g.source_name.dropna().unique()) if "source_name" in g else [],"files":sorted(str(x) for x in g.source_file.dropna().unique()) if "source_file" in g else [],"retrieved_at":sorted(str(x) for x in g.retrieved_at.dropna().unique()) if "retrieved_at" in g else []}
+        price_stats={k:(float(v) if pd.notna(v) else None) for k,v in {"min":prices.min() if len(prices) else None,"p1":prices.quantile(.01) if len(prices) else None,"median":prices.median() if len(prices) else None,"p99":prices.quantile(.99) if len(prices) else None,"max":prices.max() if len(prices) else None}.items()}
+        gap_dates=g.loc[gaps_series.gt(0),"_quality_date"].dropna().drop_duplicates()
+        weekend_share=float((gap_dates.dt.dayofweek>=5).sum()/len(gap_dates)) if len(gap_dates) else 0.0
+        gaps_details={"count":len(gap_lengths),"median_len":float(pd.Series(gap_lengths).median()) if gap_lengths else 0.0,"p90_len":float(pd.Series(gap_lengths).quantile(.9)) if gap_lengths else 0.0,"max_len":max(gap_lengths,default=0),"weekend_share":weekend_share,"holiday_share":None}
+        dup_rows=g.duplicated(["_quality_date","series_id"],keep=False) if "series_id" in g else pd.Series(False,index=g.index)
+        flagged_count=int(g.outlier_flag.fillna(False).astype(bool).sum()) if "outlier_flag" in g else 0
+        reports.append(SeriesQualityReport(str(sid),tuple(checks),date_range,"FAIL" if any(c.status=="block" or c.severity=="BLOCK" and c.status=="not_evaluated" for c in checks) else "PASS",observations={**obs_counts,"pct_missing":(sum(obs_counts[k] for k in ("missing","imputed_ffill","source_missing","invalid_removed"))/days_n if days_n else None),"pct_imputed":(obs_counts["imputed_ffill"]/days_n if days_n else None)},gaps=gaps_details,source=source_details,duplicates={"identical_removed":None,"conflicting":int(dup_rows.sum())},price_stats=price_stats,outliers_flagged=flagged_count,breakpoints=None))
+    return QualityReport(tuple(reports))
