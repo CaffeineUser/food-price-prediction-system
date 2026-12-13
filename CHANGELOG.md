@@ -7,6 +7,10 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-13
+- **T3.7 laporan kualitas dan proyeksi Gerbang 1:** tambahkan proyeksi baris dengan seluruh katalog fitur dan split tanggal konfigurasi, keluarkan target imputasi dari label, simpan margin train/test, dan tulis JSON deterministik per seri. Gate mencatat alasan gagal dan tetap FAIL bila V14 belum dapat memverifikasi breakpoint; tidak ada ambang baru.
+
+### 2026-12-13
+- **Spesifikasi T3.6 difinalisasi:** definisikan status/severity QualityReport, V07, raw availability V09, gap V10, imputasi V15, date range V17, V03 reference date, V18 `not_evaluated` WARN, serta kontrak eksplisit QualityContext. OD-05/V16 dan kriteria V14 tetap pending.
 - **Penyelarasan V18 untuk T3.6:** task-breakdown kini menetapkan PIHPS BI sebagai pembanding deskriptif sekunder hanya pada atribut yang sebanding; bukan ground truth/data latih dan tidak menyamakan varian otomatis.
 - **Preprocessing D (T3.5) selesai:** reindex kalender harian dan diagnosis missing gap; klasifikasi pola A/B serta imputasi kausal `ffill(limit=3)` per gap; segmentasi pada gap > 7 hari dan kelayakan segmen minimal 60 hari. Verifikasi independen: T3.5-A PASS, T3.5-B PASS WITH NOTES, T3.5-C PASS WITH NOTES. Regression T3.5-C: 570 passed; raw manifest PASS (7 berkas). Tidak ada perubahan raw dataset atau manifest. Notes: salin rejection attrs sebelum transformasi downstream; orchestrator belum tersedia dan assertion dtype metadata segmen belum eksplisit.
 - **Koreksi kontrak status T3.5:** tambahkan `source_missing` untuk baris sumber dengan token harga kosong agar berbeda dari tanggal sintetis `missing`; provenance sumber tetap dipertahankan. Perjelas nullability provenance dan status gap pada spesifikasi, keputusan, dan task-breakdown.

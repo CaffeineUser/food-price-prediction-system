@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -54,6 +57,7 @@ class SeriesQualityReport:
     price_stats: Any = field(default_factory=dict)
     outliers_flagged: int = 0
     breakpoints: Any = None
+    eligible_rows: Any = field(default_factory=dict)
 
     def __post_init__(self):
         ids = tuple(c.check_id for c in self.checks)
@@ -72,6 +76,67 @@ def _check(cid, status, severity, message, details=None):
     from types import MappingProxyType
     frozen = MappingProxyType(dict(details or {})) if isinstance(details, dict) else details
     return CheckResult(cid, status, severity, message, frozen)
+
+
+def _feature_eligibility(prices: pd.Series, features: tuple[str, ...]) -> pd.Series:
+    """Mask rows with a non-null target and all configured catalog features."""
+    past = prices.shift(1)
+    feature_values = {}
+    for name in features:
+        if name.startswith("lag_"):
+            feature_values[name] = prices.shift(int(name.removeprefix("lag_")))
+        elif name.startswith("rolling_mean_") or name.startswith("rolling_std_"):
+            kind, window = name.rsplit("_", 1)
+            window = int(window)
+            rolling = past.rolling(window, min_periods=window)
+            feature_values[name] = rolling.mean() if kind == "rolling_mean" else rolling.std(ddof=1)
+        elif name == "day_of_week":
+            feature_values[name] = pd.Series(prices.index.day_of_week, index=prices.index)
+        elif name == "month":
+            feature_values[name] = pd.Series(prices.index.month, index=prices.index)
+        else:
+            raise ValueError(f"Fitur katalog tidak dikenal: {name}")
+    if not feature_values:
+        raise ValueError("Katalog fitur kosong")
+    return prices.notna() & pd.DataFrame(feature_values, index=prices.index).notna().all(axis=1)
+
+
+def write_quality_reports(report: QualityReport, output_dir: str | Path) -> tuple[Path, ...]:
+    """Write deterministic per-series JSON reports; caller owns the output location."""
+    target = Path(output_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    written = []
+    for item in report.series_reports:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", item.series_id):
+            raise ValueError(f"series_id tidak aman untuk nama berkas: {item.series_id!r}")
+        payload = {
+            "series_id": item.series_id, "source": item.source,
+            "date_range": item.date_range, "observations": item.observations,
+            "gaps": item.gaps, "duplicates": item.duplicates,
+            "price_stats": item.price_stats, "outliers_flagged": item.outliers_flagged,
+            "breakpoints": item.breakpoints if item.breakpoints is not None else [],
+            "eligible_rows": item.eligible_rows,
+            "checks": [{"check_id": c.check_id, "status": c.status, "severity": c.severity,
+                        "message": c.message, "details": c.details} for c in item.checks],
+            "gate_status": item.gate_status, "decisions": item.decisions,
+        }
+        path = target / f"quality_report_{item.series_id}.json"
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True,
+                                   default=_json_default) + "\n", encoding="utf-8")
+        written.append(path)
+    return tuple(written)
+
+
+def _json_default(value):
+    if hasattr(value, "item"):
+        return value.item()
+    if isinstance(value, (date, datetime, pd.Timestamp)):
+        return value.isoformat()
+    if hasattr(value, "items"):
+        return dict(value)
+    if isinstance(value, (tuple, set)):
+        return list(value)
+    raise TypeError(f"Nilai tidak dapat diserialisasi ke JSON: {type(value).__name__}")
 
 
 def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> QualityReport:
@@ -262,5 +327,60 @@ def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> 
         gaps_details={"count":len(gap_lengths),"median_len":float(pd.Series(gap_lengths).median()) if gap_lengths else 0.0,"p90_len":float(pd.Series(gap_lengths).quantile(.9)) if gap_lengths else 0.0,"max_len":max(gap_lengths,default=0),"weekend_share":weekend_share,"holiday_share":None}
         dup_rows=g.duplicated(["_quality_date","series_id"],keep=False) if "series_id" in g else pd.Series(False,index=g.index)
         flagged_count=int(g.outlier_flag.fillna(False).astype(bool).sum()) if "outlier_flag" in g else 0
-        reports.append(SeriesQualityReport(str(sid),tuple(checks),date_range,"FAIL" if any(c.status=="block" or c.severity=="BLOCK" and c.status=="not_evaluated" for c in checks) else "PASS",observations={**obs_counts,"pct_missing":(sum(obs_counts[k] for k in ("missing","imputed_ffill","source_missing","invalid_removed"))/days_n if days_n else None),"pct_imputed":(obs_counts["imputed_ffill"]/days_n if days_n else None)},gaps=gaps_details,source=source_details,duplicates={"identical_removed":None,"conflicting":int(dup_rows.sum())},price_stats=price_stats,outliers_flagged=flagged_count,breakpoints=None))
+        eligible = {}
+        projection_reasons = []
+        features = tuple(cfg.ml["features"])
+        if len(ds) and not g["_quality_date"].duplicated().any():
+            calendar = pd.date_range(ds.min(), ds.max(), freq="D")
+            price_by_date = pd.Series(pd.to_numeric(g.set_index("_quality_date")["price_idr"], errors="coerce").groupby(level=0).last().reindex(calendar).to_numpy(), index=calendar)
+            eligible_mask = _feature_eligibility(price_by_date, features)
+            status_by_date = g.drop_duplicates("_quality_date", keep="last").set_index("_quality_date")["obs_status"].reindex(calendar)
+            eligible_label = eligible_mask & status_by_date.ne("imputed_ffill")
+            split = cfg.ml["split"]
+            train_end = pd.Timestamp(split["train_end"])
+            val_end = pd.Timestamp(split["val_end"])
+            test_end = pd.Timestamp(split["test_end"])
+            train_count = int((eligible_label & (calendar <= train_end)).sum())
+            validation_count = int((eligible_label & (calendar > train_end) & (calendar <= val_end)).sum())
+            test_count = int((eligible_label & (calendar > val_end) & (calendar <= test_end)).sum())
+            minimum_train = int(cfg.data_spec["gate"]["min_train_rows"])
+            minimum_test = int(cfg.data_spec["gate"]["min_test_rows"])
+            eligible = {"feature_catalog": list(features), "feature_target_rows": int(eligible_mask.sum()),
+                        "eligible_label_rows": int(eligible_label.sum()), "train": train_count,
+                        "validation": validation_count, "test": test_count,
+                        "split": {"train_end": str(split["train_end"]), "val_end": str(split["val_end"]),
+                                  "test_end": str(split["test_end"])},
+                        "minimum_train": minimum_train, "minimum_test": minimum_test,
+                        "train_margin": train_count - minimum_train,
+                        "test_margin": test_count - minimum_test,
+                        "train_margin_pct": (100 * (train_count - minimum_train) / minimum_train),
+                        "test_margin_pct": (100 * (test_count - minimum_test) / minimum_test),
+                        "margin_review": "Review margins against project needs; no separate thin-margin threshold is defined.",
+                        "projection_evaluated": True}
+            if train_count < minimum_train:
+                projection_reasons.append(f"eligible train rows {train_count} < {minimum_train}")
+            if test_count < minimum_test:
+                projection_reasons.append(f"eligible test rows {test_count} < {minimum_test}")
+        elif len(ds):
+            eligible = {"feature_catalog": list(features), "projection_evaluated": False,
+                        "reason": "duplicate dates make feature-row projection ambiguous"}
+            projection_reasons.append("feature-row projection unavailable because dates are duplicated")
+        else:
+            eligible = {"feature_catalog": list(features), "projection_evaluated": False,
+                        "reason": "date range unavailable"}
+            projection_reasons.append("date range unavailable; eligible row projection not evaluated")
+        check_by_id = {check.check_id: check for check in checks}
+        required_checks = ("V01", "V02", "V03", "V04", "V05", "V06", "V07", "V08", "V09", "V10", "V11", "V15")
+        for check_id in required_checks:
+            check = check_by_id[check_id]
+            if check.status != "pass" and not (check_id == "V10" and check.status == "warn"):
+                projection_reasons.append(f"{check_id} does not establish its gate criterion ({check.status})")
+        if check_by_id["V14"].status != "pass":
+            projection_reasons.append("breakpoint criterion unverified; V14 is not_evaluated")
+        gate_status = "FAIL" if projection_reasons else "PASS"
+        reports.append(SeriesQualityReport(str(sid),tuple(checks),date_range,gate_status,
+            decisions=tuple(projection_reasons),
+            observations={**obs_counts,"pct_missing":(sum(obs_counts[k] for k in ("missing","imputed_ffill","source_missing","invalid_removed"))/days_n if days_n else None),"pct_imputed":(obs_counts["imputed_ffill"]/days_n if days_n else None)},
+            gaps=gaps_details,source=source_details,duplicates={"identical_removed":None,"conflicting":int(dup_rows.sum())},
+            price_stats=price_stats,outliers_flagged=flagged_count,breakpoints=None,eligible_rows=eligible))
     return QualityReport(tuple(reports))

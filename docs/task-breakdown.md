@@ -507,7 +507,7 @@ JALUR PARALEL:
 - **Catatan verifikasi:** 72 tes quality lulus; regression 658 lulus; raw manifest PASS (7 berkas); `git diff --check` bersih. Review independen Model High: PASS WITH NOTES. Report menyatakan `holiday_share`, `identical_removed`, dan `breakpoints` sebagai tidak tersedia (`None`) dari input saat ini.
 
 ### T3.7 — Laporan kualitas, `gate_status`, dan proyeksi baris layak latih
-- [ ] **T3.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.6 | **Paralel:** Tidak
+- [x] **T3.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.6 | **Paralel:** Tidak
 - **Tujuan:** `quality_report_<id>.json` dan keputusan Gerbang 1 per seri.
 - **Langkah:**
   1. Hasilkan JSON sesuai data-spec §8.3 dan `gate_status` menurut kriteria §8.4 (≥ 365 hari; ≤ 15% hilang sebelum imputasi; celah ≤ 14 hari; imputasi ≤ 10%; ≥ 200 baris latih; ≥ 60 baris uji; tanpa breakpoint tak terjelaskan).
@@ -515,8 +515,9 @@ JALUR PARALEL:
 - **Target:** `src/quality.py`, `data/processed/quality_report_<series_id>.json`
 - **Output:** Laporan kualitas per seri dan proyeksi baris layak.
 - **DoD:**
-  - [ ] Seri yang gagal dilaporkan beserta alasan; tidak dipaksa lolos
-  - [ ] Proyeksi baris layak tersimpan di laporan
+  - [x] Seri yang gagal dilaporkan beserta alasan; tidak dipaksa lolos
+  - [x] Proyeksi baris layak tersimpan di laporan
+- **Catatan implementasi:** `run_checks()` menyimpan `eligible_rows` berdasarkan seluruh katalog fitur, label nonmissing, dan batas train/validasi/test dari konfigurasi; target `imputed_ffill` dikeluarkan dari label. `write_quality_reports(report, output_dir)` menulis JSON deterministik per seri. Gate gagal-aman bila kriteria wajib belum terbukti; khususnya V14 masih `not_evaluated`, sehingga breakpoint belum dapat dinyatakan terjelaskan. Margin jumlah baris dicatat tanpa menambahkan ambang tipis baru.
 
 ### T3.8 — `train prepare` dan penyimpanan Lapisan 1
 - [ ] **T3.8** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.1, T3.5, T3.7 | **Paralel:** Tidak
