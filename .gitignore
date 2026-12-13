@@ -13,6 +13,7 @@ data/reports/
 
 # Log lokal dan artefak sementara lingkungan pengembangan
 logs/
+reports/runs/
 __pycache__/
 *.py[cod]
 *$py.class

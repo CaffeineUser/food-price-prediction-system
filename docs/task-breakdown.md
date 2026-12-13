@@ -520,14 +520,15 @@ JALUR PARALEL:
 - **Catatan implementasi:** `run_checks()` menyimpan `eligible_rows` berdasarkan seluruh katalog fitur, label nonmissing, dan batas train/validasi/test dari konfigurasi; target `imputed_ffill` dikeluarkan dari label. `write_quality_reports(report, output_dir)` menulis JSON deterministik per seri. Gate gagal-aman bila kriteria wajib belum terbukti; khususnya V14 masih `not_evaluated`, sehingga breakpoint belum dapat dinyatakan terjelaskan. Margin jumlah baris dicatat tanpa menambahkan ambang tipis baru.
 
 ### T3.8 — `train prepare` dan penyimpanan Lapisan 1
-- [ ] **T3.8** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.1, T3.5, T3.7 | **Paralel:** Tidak
+- [x] **T3.8** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.1, T3.5, T3.7 | **Paralel:** Tidak
 - **Tujuan:** Titik masuk `python -m src.train prepare` (NFR-REP-002).
 - **Langkah:** Buat `RunContext` (config, seed, `run_id`, logger, jalur); jalankan T3.1→T3.7 berurutan; berhenti dengan **exit 2** bila Gerbang gagal; tulis `data/processed/prices_long_clean.csv` (UTF-8, urut `series_id`,`date`, tanpa indeks); log per `run_id` ke `reports/runs/`.
 - **Target:** `src/train.py` (stage_prepare), `data/processed/prices_long_clean.csv`
 - **Output:** Lapisan 1 kontrak K-A.
 - **DoD:**
-  - [ ] Dua kali jalan dari raw yang sama menghasilkan berkas identik (AC-F02.1)
-  - [ ] Tidak ada berkas Lapisan 1 baru bila Gerbang gagal
+  - [x] Dua kali jalan dari raw yang sama menghasilkan berkas identik (AC-F02.1)
+  - [x] Tidak ada berkas Lapisan 1 baru bila Gerbang gagal
+- **Catatan implementasi/verifikasi:** `python -m src.train prepare` memverifikasi manifest, memproses seri target, menjalankan Quality V01–V18, menulis quality report per seri, lalu hanya menyimpan CSV Layer 1 setelah gate PASS. CSV diurutkan `series_id,date`, UTF-8 tanpa indeks, dan ditulis atomik. Jalur determinisme serta penolakan tulis saat gate gagal dites. Pada raw proyek saat ini prepare berakhir exit 2 karena V14 tetap `not_evaluated`; ketiga report tersimpan dan `prices_long_clean.csv` tidak dibuat. OD-05/V16 tetap pending. PIHPS V18 tetap `not_evaluated`: data mentah seperti `12,050` diparse sebagai desimal oleh aturan umum, sedangkan `harga_rp_kg` hasil akuisisi bernilai `12050`; penafsiran sumber belum diputuskan dan nilai pembanding tidak dipakai.
 
 ## E3.4 — Validasi dan keputusan
 

@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-13
+- **T3.8 `train prepare`:** tambahkan RunContext dan CLI offline yang memverifikasi manifest, menjalankan ingest/preprocessing/quality berurutan, menyimpan quality report, dan menghentikan penulisan Lapisan 1 saat Gerbang 1 gagal. Output CSV sukses ditulis deterministik dan atomik; log per run disimpan di `reports/runs/`.
 - **T3.7 laporan kualitas dan proyeksi Gerbang 1:** tambahkan proyeksi baris dengan seluruh katalog fitur dan split tanggal konfigurasi, keluarkan target imputasi dari label, simpan margin train/test, dan tulis JSON deterministik per seri. Gate mencatat alasan gagal dan tetap FAIL bila V14 belum dapat memverifikasi breakpoint; tidak ada ambang baru.
 
 ### 2026-12-13
