@@ -232,7 +232,7 @@ metadata = {
 ### 5.2 Harga
 
 - **Satuan:** rupiah (IDR) per satuan fisik komoditas, disimpan sebagai angka murni tanpa simbol atau pemisah ribuan. **[WAJIB]**
-- **Parsing format Indonesia:** titik = pemisah ribuan, koma = desimal. Prosedur: hapus `Rp`, spasi, dan titik pemisah ribuan → ganti koma desimal dengan titik → konversi ke float. Aturan ini diterapkan hanya jika pola kolom konsisten; deteksi pola ganda (mis. `14.250` vs `14.25`) dilaporkan sebagai peringatan.
+- **Parsing format Indonesia:** titik hanya menjadi pemisah ribuan dengan pengelompokan tiga digit yang valid; koma menjadi pemisah desimal. Hapus `Rp` dan spasi, buang titik pemisah ribuan yang valid, ganti koma desimal dengan titik, lalu konversi ke float. Titik dengan pengelompokan tidak valid (mis. `14.25`) ditolak, bukan ditebak sebagai desimal. Keputusan pemilik proyek 2026-12-13 menggantikan aturan ambigu sebelumnya.
 - **Token nilai-hilang di sumber** yang harus dipetakan ke `NaN`: `""`, `"-"`, `"–"`, `"N/A"`, `"NA"`, `"null"`. Nilai `0` **bukan** token hilang otomatis; harga nol diperlakukan sebagai tidak valid (Bagian 7.3).
 - Presisi: simpan apa adanya (biasanya bilangan bulat rupiah). Tidak ada pembulatan pada Lapisan 1.
 
