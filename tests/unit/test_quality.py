@@ -184,6 +184,19 @@ def test_v08_detects_calendar_holes():
     assert (c.status,c.severity)==("block","BLOCK") and c.details["missing_dates"]==["2024-01-03"]
 
 
+@pytest.mark.parametrize("dates",[
+    pd.date_range("2024-01-01",periods=6,freq="MS"),
+    pd.date_range("2024-01-01",periods=4,freq="QS"),
+])
+def test_v08_rejects_monthly_and_quarterly_input_frequency(dates):
+    df=frame(len(dates)); df["date"]=dates
+    report=run_checks(df,load_config()).series_reports[0]
+    c=report.checks[7]
+    assert c.check_id=="V08" and c.status=="block" and c.severity=="BLOCK"
+    assert c.details["calendar_days"]==(dates[-1]-dates[0]).days+1
+    assert c.details["missing_dates"] and c.details["invalid_date_rows"]==[]
+
+
 def test_v08_complete_and_independent_series_ranges():
     a=frame(3,"a"); b=frame(2,"b").iloc[[0,1]].copy(); b["date"]=pd.to_datetime(["2024-01-02","2024-01-03"])
     report=run_checks(pd.concat([a,b]),load_config())

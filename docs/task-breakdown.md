@@ -496,14 +496,15 @@ JALUR PARALEL:
 ## E3.3 — Kualitas
 
 ### T3.6 — `quality.py`: pemeriksaan V01–V18
-- [ ] **T3.6** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T3.5 | **Paralel:** Tidak
+- [x] **T3.6** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T3.5 | **Paralel:** Tidak
 - **Tujuan:** Audit otomatis dengan tingkat BLOCK/WARN (FR-DAT-004–008).
-- **Langkah:** Implementasikan V01–V18 sesuai data-spec §8.1 (manifest/sha256, kolom wajib, tanggal, mapping, satu level/unit per seri, unik, harga > 0, kalender kontinu, ambang hilang, celah maks, rentang minimum, lonjakan, konstan, breakpoint, imputasi, staleness, konsistensi antarkomoditas, dan V18 berupa pembandingan deskriptif dengan PIHPS Bank Indonesia). PIHPS BI hanya pembanding sekunder, bukan *ground truth* atau data latih. Jalankan perbandingan hanya bila wilayah, tingkat harga, satuan, komoditas/varian, dan tanggal pengamatan benar-benar sebanding; jangan mencocokkan varian secara otomatis atau menganggap selisih harga sebagai kesalahan Kementan. Modul hanya **melaporkan**, tidak mengubah data.
+- **Langkah:** Implementasikan V01–V18 sesuai data-spec §8.1 dan kontrak `run_checks(df, cfg, context=None) -> QualityReport`/`QualityContext` §8.5. Terapkan definisi V07, V09–V10, V14–V18, serta status/severity pada spesifikasi. PIHPS BI hanya pembanding sekunder, bukan *ground truth* atau data latih; V18 hanya untuk atribut yang benar-benar sebanding, tanpa pencocokan varian otomatis, dan tidak pernah BLOCK. Modul read-only hanya **melaporkan**; orchestrator menghentikan pipeline untuk hasil BLOCK.
 - **Target:** `src/quality.py`
-- **Output:** `run_checks(df, cfg) -> QualityReport`.
+- **Output:** `run_checks(df, cfg, context=None) -> QualityReport`.
 - **DoD:**
-  - [ ] Setiap pemeriksaan memiliki ID, keparahan, dan pesan; BLOCK menghentikan proses
-  - [ ] Frekuensi bulanan/triwulanan ditolak (FR-DAT-005)
+  - [x] Setiap pemeriksaan menghasilkan ID, status, severity, pesan, dan details sesuai kontrak; pemeriksaan wajib BLOCK yang tak dapat dievaluasi fail-closed (review independen Model High: PASS WITH NOTES)
+  - [x] Frekuensi bulanan/triwulanan ditolak oleh pemeriksaan kontinuitas kalender harian V08 (FR-DAT-005); dites eksplisit untuk data bulanan dan triwulanan.
+- **Catatan verifikasi:** 72 tes quality lulus; regression 658 lulus; raw manifest PASS (7 berkas); `git diff --check` bersih. Review independen Model High: PASS WITH NOTES. Report menyatakan `holiday_share`, `identical_removed`, dan `breakpoints` sebagai tidak tersedia (`None`) dari input saat ini.
 
 ### T3.7 — Laporan kualitas, `gate_status`, dan proyeksi baris layak latih
 - [ ] **T3.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.6 | **Paralel:** Tidak
