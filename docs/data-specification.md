@@ -255,7 +255,8 @@ Duplikasi dievaluasi pada kunci `(date, commodity_id, region_id, price_level)`.
 | Kasus | Deteksi | Tindakan |
 |---|---|---|
 | **Duplikat identik** (semua kolom sama) | `df.duplicated(keep=False)` | Hapus salinan, simpan satu. Catat jumlahnya |
-| **Duplikat konflik** (kunci sama, harga berbeda) | Grup dengan `nunique(price) > 1` | **Jangan dirata-rata atau dipilih diam-diam.** Selidiki: (a) beda file raw/versi pengambilan → pakai versi pengambilan terbaru dan catat; (b) beda sub-komoditas yang tersamar (mis. Medium I vs II) → pisahkan atau pilih satu definisi; (c) tidak terjelaskan → baris ditandai `invalid_removed`, dilaporkan, dan keputusan dicatat di `DECISIONS.md` |
+| **Harga sama, provenance berbeda** | Kunci sama dan harga sama; hanya kolom provenance berbeda | Simpan satu observasi dari `retrieved_at` terbaru; catat semua provenance dalam `step_log`. Tanggal-only dibandingkan sebagai kalender WIB; timestamp ber-offset dibandingkan sebagai instant; tanggal-only dan timestamp pada hari WIB sama, tie, atau metadata lain berbeda → BLOCK untuk investigasi. Datetime berjam tanpa zona ditolak. |
+| **Duplikat konflik** (kunci sama, harga berbeda) | Grup dengan `(date, series_id)` sama dan harga berbeda | BLOCK; jangan dirata-rata atau dipilih diam-diam. Investigasi versi, subkomoditas tersamar, atau konflik lain dan catat keputusan di `DECISIONS.md` |
 | **Tumpang tindih antar file raw** (potongan rentang bersinggungan) | Cek rentang tanggal di manifest | Deduplikasi dengan aturan di atas; hitung berapa hari yang tumpang tindih |
 | **Seri ganda** (nama komoditas berbeda di sumber, maksudnya sama) | Audit `commodity_mapping.csv` | Putuskan eksplisit di tabel pemetaan; jangan digabung otomatis berdasarkan kemiripan teks |
 
@@ -296,9 +297,9 @@ Seluruh ambang di atas (3, 7, 60, 20%) berstatus **[USULAN]**; ubah hanya dengan
 | Pemeriksaan | Kriteria **[USULAN]** | Tindakan |
 |---|---|---|
 | Harga ≤ 0 | `price_idr <= 0` | Ubah ke `NaN`, `obs_status = invalid_removed`, catat |
-| Harga non-numerik | Gagal konversi | Hentikan jika sistematis; selain itu `invalid_removed` dan catat contoh |
+| Harga non-numerik | Teks nonmissing gagal diparse T3.3 | BLOCK dengan `DataValidationError`; hanya token missing resmi dari T3.3 menjadi `NaN` |
 | Di luar rentang masuk akal | Di luar `[floor, ceiling]` per komoditas, ditentukan dari data + konteks (mis. harga < 20% atau > 500% median seri) | **Tandai untuk tinjauan manual**; jangan hapus otomatis |
-| Lonjakan ekstrem harian | `|Δ% harian|` > ambang (mis. > 50% untuk beras/telur; lebih longgar untuk cabai) | Tandai `outlier_flag`; tinjau terhadap tren dan sumber lain |
+| Lonjakan ekstrem harian | `|Δ% harian|` > `outlier.daily_change_flag_pct`; hanya pasangan tanggal kalender berurutan dievaluasi | Tandai `outlier_flag`; harga tidak dihapus/diubah. Pasangan yang terpisah oleh tanggal berlubang dihitung di `step_log` |
 | Nilai konstan berkepanjangan | Harga identik ≥ N hari (mis. ≥ 30) | Peringatan: kemungkinan data tidak diperbarui (stale) di sumber |
 
 **Perlakuan outlier:** harga cabai merah dapat benar-benar melonjak tajam (kejutan pasokan/cuaca). Lonjakan **nyata tidak boleh dibuang** karena itu justru sinyal yang ingin dipelajari. Hapus hanya jika terbukti kesalahan input (mis. salah digit, `1.250` vs `12.500`), dengan bukti dari hari sekitar atau sumber pembanding, dan catat tiap kasus.
@@ -391,7 +392,7 @@ Urutan eksekusi **tetap**; setiap langkah berupa fungsi murni yang dapat diuji d
 | 6 | **Petakan komoditas/wilayah** | Melalui `commodity_mapping.csv`; tak dikenal → BLOCK |
 | 7 | **Saring cakupan** | Hanya `series_id` yang diputuskan (komoditas, wilayah, tingkat harga) |
 | 8 | **Deduplikasi** | Bagian 6 |
-| 9 | **Nilai tidak valid** | Bagian 7.3 → `NaN` + status |
+| 9 | **Nilai tidak valid dan outlier** | Bagian 7.3; harga `<= 0` → `NaN` + `invalid_removed`; outlier hanya ditandai |
 | 10 | **Reindex kalender harian penuh** | `pd.date_range(start, end, freq="D")` per seri; hari tak ada baris → `missing` |
 | 11 | **Diagnosis celah** | Bagian 7.1 |
 | 12 | **Imputasi terbatas (opsional, sesuai keputusan)** | Hanya `ffill(limit=N)` dan hanya untuk pola A/B; tandai `is_imputed` |

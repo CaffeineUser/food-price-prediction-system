@@ -293,6 +293,201 @@ class ScopeFilterResult:
     report: ScopeFilterReport
 
 
+@dataclass(frozen=True)
+class PreprocessingResult:
+    frame: pd.DataFrame
+    step_log: tuple[Mapping[str, Any], ...]
+
+
+def deduplicate_observations(df: pd.DataFrame, *, provenance_columns: Sequence[str] =
+                             ("source_name", "source_file", "retrieved_at")) -> tuple[pd.DataFrame, Mapping[str, Any]]:
+    """Deduplicate exact/equal-price observations; conflicting prices or ambiguous provenance block."""
+    key = ("date", "series_id")
+    required = (*key, "price_idr", *provenance_columns)
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise _fail(f"Kolom deduplikasi tidak ditemukan: {missing}.", "E-PRE-DEDUPE")
+    if df[list(key)].isna().any().any():
+        raise _fail("Kunci deduplikasi date/series_id tidak boleh kosong.", "E-PRE-DEDUPE")
+    before = len(df)
+    rows: list[pd.Series] = []
+    merged: list[dict[str, Any]] = []
+    removed = 0
+    for identity, group in df.groupby(list(key), sort=False, dropna=False):
+        if len(group) == 1:
+            rows.append(group.iloc[0].copy())
+            continue
+        if group.drop_duplicates().shape[0] == 1:
+            rows.append(group.iloc[0].copy())
+            removed += len(group) - 1
+            continue
+        prices = group["price_idr"]
+        all_missing = prices.isna().all()
+        same_price = all_missing or prices.nunique(dropna=False) == 1
+        non_provenance = [c for c in df.columns if c not in provenance_columns]
+        if not same_price or group[non_provenance].drop_duplicates().shape[0] != 1:
+            raise _fail(f"Duplikat konflik pada date/series_id={identity!r}; harga atau metadata non-provenance berbeda.",
+                        "E-PRE-DEDUPE")
+        if "retrieved_at" not in provenance_columns:
+            raise _fail(f"Provenance retrieved_at tidak tersedia untuk duplikat {identity!r}.", "E-PRE-DEDUPE")
+        parsed_times = [_classify_retrieved_at(value) for value in group["retrieved_at"]]
+        if any(value is None for value in parsed_times):
+            raise _fail(f"Provenance retrieved_at ambigu/tidak valid pada date/series_id={identity!r}.",
+                        "E-PRE-DEDUPE")
+        kinds = {value[0] for value in parsed_times}
+        if kinds == {"date"}:
+            comparable = [value[1] for value in parsed_times]
+        elif kinds == {"instant"}:
+            comparable = [value[1] for value in parsed_times]
+        else:
+            date_only_days = {value[1] for value in parsed_times if value[0] == "date"}
+            instant_days = {value[1].astimezone(WIB).date() for value in parsed_times if value[0] == "instant"}
+            if date_only_days & instant_days:
+                raise _fail(f"Provenance tanggal-only dan timestamp ber-offset berada pada hari WIB yang sama; "
+                            f"urutan tidak dapat ditentukan untuk {identity!r}.", "E-PRE-DEDUPE")
+            # Mixed types can only be ordered across different local days; within the instant type retain
+            # sub-day ordering so repeated local dates do not create false ties.
+            comparable = [(value[1], 0) if value[0] == "date" else
+                          (value[1].astimezone(WIB).date(), value[1].astimezone(WIB).time())
+                          for value in parsed_times]
+        if len(set(comparable)) != len(comparable):
+            raise _fail(f"Provenance retrieved_at tie pada date/series_id={identity!r}.", "E-PRE-DEDUPE")
+        winner_pos = max(range(len(comparable)), key=comparable.__getitem__)
+        winner = group.iloc[winner_pos].copy()
+        rows.append(winner)
+        removed += len(group) - 1
+        merged.append({"identity": identity, "selected": {c: winner[c] for c in provenance_columns},
+                       "sources": group[list(provenance_columns)].to_dict(orient="records")})
+    out = pd.DataFrame(rows, columns=df.columns).reset_index(drop=True)
+    log = {"step": "deduplicate", "rows_before": before, "rows_after": len(out), "rows_removed": removed,
+           "rows_marked_invalid": 0, "rows_flagged_outlier": 0, "pairs_not_evaluated_gap": 0,
+           "counts_by_reason": {"identical_or_same_price_provenance": removed}, "examples": [],
+           "provenance_merged": merged}
+    return out, log
+
+
+_DATE_ONLY_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _classify_retrieved_at(value: object) -> tuple[str, object] | None:
+    """Classify date-only local calendar values separately from offset-aware instants."""
+    if _is_missing(value):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if _DATE_ONLY_ISO.fullmatch(text):
+            try:
+                return "date", date.fromisoformat(text)
+            except ValueError:
+                return None
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            return None
+        return "instant", value.astimezone(timezone.utc)
+    if isinstance(value, date):
+        return "date", value
+    return None
+
+
+def invalidate_nonpositive_prices(df: pd.DataFrame) -> tuple[pd.DataFrame, Mapping[str, Any]]:
+    """Convert numeric prices <= 0 to NaN/invalid_removed, keeping rows and source values."""
+    if "price_idr" not in df:
+        raise _fail("Kolom price_idr wajib untuk validasi harga.", "E-PRE-PRICE")
+    before = len(df)
+    numeric = pd.to_numeric(df["price_idr"], errors="coerce")
+    malformed = df["price_idr"].notna() & numeric.isna()
+    if malformed.any():
+        details = [f"baris {pos + 1} (indeks {df.index[pos]!r}): {df.iloc[pos]['price_idr']!r}"
+                   for pos in malformed.to_numpy().nonzero()[0]]
+        raise _fail("Nilai price_idr nonnumerik; parser T3.3 seharusnya menghentikan pipeline. "
+                    + "; ".join(details) + ".", "E-PRE-PRICE")
+    invalid = numeric.le(0) & df["price_idr"].notna()
+    out = df.copy()
+    if "obs_status" not in out:
+        out["obs_status"] = "observed"
+    missing_price = out["price_idr"].isna()
+    out.loc[missing_price & out["obs_status"].eq("observed"), "obs_status"] = "missing"
+    examples = []
+    for pos in invalid.to_numpy().nonzero()[0]:
+        examples.append({"row": pos + 1, "index": df.index[pos], "price_idr": df.iloc[pos]["price_idr"]})
+    out["price_idr"] = numeric.astype("float64")
+    out.loc[invalid, "price_idr"] = float("nan")
+    out.loc[invalid, "obs_status"] = "invalid_removed"
+    count = int(invalid.sum())
+    return out, {"step": "invalidate_nonpositive", "rows_before": before, "rows_after": len(out),
+                 "rows_removed": 0, "rows_marked_invalid": count, "rows_flagged_outlier": 0,
+                 "pairs_not_evaluated_gap": 0, "counts_by_reason": {"price_le_zero": count},
+                 "examples": examples, "provenance_merged": []}
+
+
+def flag_daily_outliers(df: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, Mapping[str, Any]]:
+    """Flag absolute daily percent changes only across adjacent calendar dates; never alter prices."""
+    required = ("date", "series_id", "price_idr")
+    if any(c not in df for c in required):
+        raise _fail(f"Kolom outlier wajib: {required}.", "E-PRE-OUTLIER")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or threshold <= 0:
+        raise _fail("Threshold outlier harus angka positif dari konfigurasi.", "E-PRE-OUTLIER")
+    dates = pd.to_datetime(df["date"], errors="coerce")
+    if dates.isna().any():
+        raise _fail("Kolom date memuat nilai yang tidak valid untuk deteksi outlier.", "E-PRE-OUTLIER")
+    out = df.copy()
+    if "outlier_flag" in out:
+        raise _fail("Kolom outlier_flag sudah ada; tidak ditimpa.", "E-PRE-OUTLIER")
+    out["outlier_flag"] = False
+    flagged: list[int] = []
+    gaps = 0
+    for _, positions in out.groupby("series_id", sort=False).groups.items():
+        ordered = sorted(positions, key=lambda p: dates.loc[p])
+        for prev_pos, curr_pos in zip(ordered, ordered[1:]):
+            delta_days = (dates.loc[curr_pos] - dates.loc[prev_pos]).days
+            prev, curr = out.loc[prev_pos, "price_idr"], out.loc[curr_pos, "price_idr"]
+            if delta_days > 1:
+                gaps += 1
+                continue
+            if delta_days != 1 or pd.isna(prev) or pd.isna(curr) or prev <= 0:
+                continue
+            if abs((curr - prev) / prev) > threshold:
+                out.loc[curr_pos, "outlier_flag"] = True
+                flagged.append(curr_pos)
+    return out, {"step": "flag_daily_outliers", "rows_before": len(df), "rows_after": len(out),
+                 "rows_removed": 0, "rows_marked_invalid": 0, "rows_flagged_outlier": len(flagged),
+                 "pairs_not_evaluated_gap": gaps, "counts_by_reason": {"daily_change_threshold": len(flagged)},
+                 "examples": [{"row": pos + 1, "index": df.index[pos]} for pos in flagged],
+                 "provenance_merged": []}
+
+
+def validate_unique_date_series(df: pd.DataFrame) -> Mapping[str, Any]:
+    """Block if (date, series_id) is not unique."""
+    key = ["date", "series_id"]
+    missing = [c for c in key if c not in df]
+    if missing:
+        raise _fail(f"Kolom kunci keunikan tidak ditemukan: {missing}.", "E-PRE-DEDUPE")
+    duplicated = df.duplicated(key, keep=False)
+    if duplicated.any():
+        examples = df.loc[duplicated, key].to_dict(orient="records")
+        raise _fail(f"Kunci (date, series_id) masih duplikat setelah deduplikasi: {examples}.", "E-PRE-DEDUPE")
+    return {"step": "validate_unique", "rows_before": len(df), "rows_after": len(df), "rows_removed": 0,
+            "rows_marked_invalid": 0, "rows_flagged_outlier": 0, "pairs_not_evaluated_gap": 0,
+            "counts_by_reason": {}, "examples": [], "provenance_merged": []}
+
+
+def preprocess_c(df: pd.DataFrame, config: Mapping[str, Any]) -> PreprocessingResult:
+    """Run T3.4 deduplication, nonpositive invalidation, outlier flags, and final uniqueness validation."""
+    try:
+        threshold = config["outlier"]["daily_change_flag_pct"]
+    except (KeyError, TypeError):
+        raise _fail("Konfigurasi outlier.daily_change_flag_pct wajib diberikan.", "E-PRE-OUTLIER") from None
+    deduped, dedup_log = deduplicate_observations(df)
+    valid, invalid_log = invalidate_nonpositive_prices(deduped)
+    flagged, outlier_log = flag_daily_outliers(valid, threshold)
+    unique_log = validate_unique_date_series(flagged)
+    return PreprocessingResult(flagged, (dedup_log, invalid_log, outlier_log, unique_log))
+
+
 def _price_token(value: object) -> str | None:
     """Kembalikan token numerik setelah prosedur format Indonesia, atau None untuk token missing."""
     if _is_missing(value):

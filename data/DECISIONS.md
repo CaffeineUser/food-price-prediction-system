@@ -423,3 +423,18 @@ Implementasi corrective: filter_scope juga menolak series_id yang tidak sama den
 Dampak: tidak ada perubahan data/raw, mapping, atau konfigurasi.
 Versi spesifikasi: data-specification.md 0.2.3 -> 0.2.4.
 ```
+
+### T3.4 corrective — klasifikasi retrieved_at (2026-12-13)
+
+```text
+Klarifikasi pemilik proyek: tanggal-only ISO dibandingkan sebagai tanggal kalender Asia/Jakarta; timestamp ber-offset dibandingkan sebagai instant absolut. Jika kedua representasi tercampur, tanggal lokal Jakarta yang berbeda dapat diurutkan; pada tanggal lokal yang sama urutan provenance dianggap ambigu dan diblokir. Datetime dengan komponen jam tanpa zona waktu selalu ditolak, tidak diasumsikan UTC/lokal. Mengoperasionalkan keputusan T3.2 C-3 untuk pemilihan provenance T3.4 tanpa mengubah aturan parsing tanggal T3.2.
+```
+
+### T3.4 — Deduplikasi dan validasi nilai (keputusan pemilik proyek)
+
+```text
+Keputusan final: duplikat identik disimpan satu kali. Harga sama dengan perbedaan hanya provenance memakai retrieved_at terbaru dan seluruh provenance digabungkan ke step_log; timestamp tie/tidak valid atau metadata/identitas ambigu dihentikan untuk investigasi. Harga berbeda tidak dirata-rata atau dipilih otomatis.
+Harga numerik <= 0 menjadi NaN dengan obs_status=invalid_removed. Token missing resmi T3.3 tetap NaN; teks nonnumerik tak dikenal tetap DataValidationError/fail-closed dari parser T3.3.
+Outlier hanya ditandai jika observasi bersebelahan pada tanggal kalender, dengan outlier.daily_change_flag_pct dari konfigurasi. Harga tidak diubah; pasangan yang terpisah oleh gap dihitung di step_log.
+Menggantikan ketentuan yang bertentangan pada data-specification.md §6 dan §7.3. Tidak mengubah T3.3, mapping/config, atau data raw.
+```
