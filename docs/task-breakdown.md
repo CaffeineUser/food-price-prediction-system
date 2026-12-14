@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.15 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis dan T2.2 feature engineering selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.16 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -300,13 +300,15 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** `pytest tests/unit/test_feature_engineering.py -v -p no:cacheprovider --basetemp=.pytest-t22-features-final` — 10 passed tanpa warning; regression penuh `pytest -p no:cacheprovider --basetemp=.pytest-t22-full` — 706 passed tanpa warning. Tes fitur mencakup urutan katalog, nilai terkontrol, kedua mode target, gap/NaN, indeks yang melanggar kontrak, dan mode target yang tidak dikenal.
 
 ### T2.3 — Tes fitur (T01, T02)
-- [ ] **T2.3** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T2.2 | **Paralel:** Ya (dengan T2.4)
+- [x] **T2.3** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T2.2 | **Paralel:** Ya (dengan T2.4)
 - **Tujuan:** Membuktikan tidak ada leakage pada fitur.
 - **Langkah:** T01: pada `y(d)=d` periksa `lag_1(t)=t−1`, `rolling_mean_7(t)`=rata-rata `t−7…t−1`, `rolling_std_7` sesuai hitungan manual, tidak ada fitur memuat `y(t)`. T02: ubah semua `y(d)` untuk `d ≥ t` menjadi angka acak besar; fitur baris `t` harus tidak berubah.
 - **Target:** `tests/unit/test_features_leakage.py` (penanda `leakage`)
 - **Output:** Dua tes lulus.
 - **DoD:**
-  - [ ] T01 dan T02 lulus; T02 gagal bila `shift(1)` sengaja dihapus (uji mutasi manual dicatat)
+  - [x] T01 dan T02 lulus; T02 gagal bila `shift(1)` sengaja dihapus (uji mutasi manual dicatat)
+- **Implementasi:** `tests/unit/test_features_leakage.py` berisi T01 untuk nilai lag/rolling yang diketahui dan perubahan target pada tanggal `t`, serta T02 yang mengganti semua nilai mulai tanggal `t` dengan bilangan acak besar. Seed perturbasi dibaca dari konfigurasi proyek.
+- **Verifikasi (2026-12-14):** `pytest -m leakage -p no:cacheprovider --basetemp=.pytest-t23-all-leakage` — 2 passed, 706 deselected. Uji mutasi manual mengganti sementara `past = series.shift(1)` menjadi `past = series`; T02 gagal pada perbandingan fitur rolling. Kode asli dipulihkan dan kedua tes kembali lulus.
 
 ## E2.2 — Estimator dan forecasting rekursif
 
@@ -1315,3 +1317,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.13 | 2026-12-14 | Tetapkan dan implementasikan kriteria V14 dari bukti EDA dan batas missing yang ada; tinjauan manual menjelaskan kandidat cabai sebagai siklus pasar; `train prepare` meluluskan Gerbang 1 untuk ketiga seri. T3.12 DoD dipenuhi; tidak ada training |
 | 0.2.14 | 2026-12-14 | Selesaikan T2.1 dengan fixture reusable untuk tren, random walk seeded dari konfigurasi, gap NaN terkontrol, dan tiga dummy predictor; tambah dokumentasi serta tujuh tes unit. Tidak mengubah produksi atau dependensi |
 | 0.2.15 | 2026-12-14 | Selesaikan T2.2 dengan satu modul feature engineering kausal, katalog sembilan fitur dan make_supervised untuk mode level/diff_lag1; jumlah baris tak layak dilaporkan. Tambah sepuluh tes unit; tidak ada I/O atau dependensi baru |
+| 0.2.16 | 2026-12-14 | Selesaikan T2.3 dengan tes T01/T02 anti-leakage bertanda `leakage`; T02 lulus pada implementasi asli dan gagal pada mutasi yang menghapus shift sebelum rolling. Tidak mengubah produksi |
