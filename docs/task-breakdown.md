@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.13 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.14 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -274,13 +274,15 @@ JALUR PARALEL:
 ## E2.1 — Fixture dan feature engineering
 
 ### T2.1 — Fixture sintetis
-- [ ] **T2.1** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T0.2 | **Paralel:** Ya (dengan P1)
+- [x] **T2.1** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T0.2 | **Paralel:** Ya (dengan P1)
 - **Tujuan:** Data uji terkontrol untuk seluruh tes inti.
 - **Langkah:** Buat fixture: (a) `y(d)=d`; (b) random walk ber-seed; (c) deret ber-celah (NaN terkontrol); (d) model dummy (`lag_1+1`, `lag_7`, keluaran negatif).
 - **Target:** `tests/fixtures/`
 - **Output:** Fixture dapat dipakai ulang.
 - **DoD:**
-  - [ ] Fixture deterministik (seed tetap) dan terdokumentasi singkat
+  - [x] Fixture deterministik (seed diambil dari konfigurasi proyek) dan terdokumentasi singkat
+- **Implementasi:** `tests/fixtures/synthetic.py` menyediakan tren `y(d)=d`, random walk dengan seed eksplisit, deret dengan gap pada posisi eksplisit, serta dummy `Lag1PlusOne`, `Lag7Value`, dan `NegativeOutput`. API serta contoh pemakaian dijelaskan di `tests/fixtures/README.md`.
+- **Verifikasi (2026-12-14):** `pytest tests/unit/test_synthetic_fixtures.py -v -p no:cacheprovider --basetemp=.pytest-t21-fixtures` — 7 passed. Tes membuktikan output deterministik untuk seed konfigurasi, posisi NaN yang tepat, dan prediksi dummy.
 
 ### T2.2 — `feature_engineering.py`
 - [ ] **T2.2** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T2.1 | **Paralel:** Tidak
@@ -1309,3 +1311,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.11 | 2026-12-14 | Tuntaskan T3.11 setelah persetujuan OD-08: satu model per `series_id`; selaraskan keputusan, spesifikasi ML, gambaran proyek, dan DoD |
 | 0.2.12 | 2026-12-14 | Verifikasi awal T3.12 terhadap raw saat itu: report deterministik tetapi semua seri FAIL karena V14 `not_evaluated`; menunggu persetujuan kriteria tanpa mengubah scope |
 | 0.2.13 | 2026-12-14 | Tetapkan dan implementasikan kriteria V14 dari bukti EDA dan batas missing yang ada; tinjauan manual menjelaskan kandidat cabai sebagai siklus pasar; `train prepare` meluluskan Gerbang 1 untuk ketiga seri. T3.12 DoD dipenuhi; tidak ada training |
+| 0.2.14 | 2026-12-14 | Selesaikan T2.1 dengan fixture reusable untuk tren, random walk seeded dari konfigurasi, gap NaN terkontrol, dan tiga dummy predictor; tambah dokumentasi serta tujuh tes unit. Tidak mengubah produksi atau dependensi |
