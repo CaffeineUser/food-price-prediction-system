@@ -505,3 +505,14 @@ Keputusan pemilik proyek: T20 diperbarui dari estimasi 727 menjadi 712 baris lab
 Menggantikan angka proyeksi 727 pada ml-specification.md bagian 14 T20 dan aritmetika historis OD-06 untuk jumlah label aktual; kebijakan imputasi OD-06 tidak berubah. Entri dicatat sebelum pelatihan pertama.
 Tidak ada model dilatih atau hasil evaluasi model dihitung.
 ```
+
+### T4.4 - Bukti tinjauan Gerbang 2 (2026-12-14T14:57:59+00:00)
+
+```text
+[2026-12-14] Tinjauan Gerbang 2/H7 atas keluaran T4.2 dan T4.3; config_hash=89f57f4664f607aba3369e41cac8a4d9899f30d4517406e954915f92ed18c2d8.
+Beras Medium, Cabai Merah Keriting, dan Telur Ayam Ras: Gerbang 1 PASS; masing-masing memiliki 712 label latih layak (minimum 200; margin +512), 157 hari validasi (minimum 36; margin +121) dengan 151 origin (minimum 30; margin +121), serta 157 hari uji (minimum 66; margin +91) dengan 151 origin (minimum 60; margin +91). Seluruhnya melampaui minimum; tidak ada seri yang perlu ditolak.
+Batas OD-07 tetap train_end=2026-01-30, val_end=2026-07-06, test_end=2026-12-10. Bukti bertimestamp T4.2 (14:35:01 UTC) tercatat sebelum pemeriksaan CLI select pertama (14:50:21 UTC). T09 nyata tidak menemukan target lintas blok yang tumpang tindih.
+[2026-12-14T15:03:26+00:00] Persetujuan pemilik proyek: hasil Gerbang 2 diterima dan P5 disetujui untuk dimulai.
+Hasil tinjauan: lanjut ke P5. Tidak mengubah parameter, tanggal batas, cakupan seri, atau data.
+Tidak ada parameter, tanggal batas, cakupan seri, atau data yang diubah; tidak ada model dilatih.
+```

@@ -651,14 +651,16 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_train_check.py tests/unit/test_train_split.py tests/unit/test_splits.py -q -p no:cacheprovider --basetemp=.pytest-t43-focused` — **11 passed**. `.venv` `python -m src.train check` menjalankan tes leakage terkini: **21 passed, 750 deselected**, dan T09 nyata lulus untuk tiga seri tanpa target tumpang tindih (latih/validasi/uji = 712/157/157; origin validasi/uji = 151/151 per seri). `python -m src.train select` memverifikasi Gerbang 2/3 lalu berhenti dengan exit code 1 karena implementasi seleksi adalah T5.2. Tidak ada training.
 
 ### T4.4 — **[GERBANG 2]** Validasi split
-- [ ] **T4.4** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.3 | **Paralel:** Tidak
+- [x] **T4.4** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.3 | **Paralel:** Tidak
 - **Tujuan:** Tinjauan manusia atas kelayakan baris latih dan split.
 - **Langkah:** Periksa checklist Gerbang 2; laporkan margin baris layak ke manusia (H7); perbarui `CHANGELOG.md`.
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
 - **Output:** Persetujuan melanjutkan ke P5.
 - **DoD:**
-  - [ ] Ukuran blok memenuhi minimum untuk setiap seri yang dilanjutkan (atau seri ditolak dan dilaporkan)
-  - [ ] Tanggal batas tertulis sebelum `select` pertama
+  - [x] Ukuran blok memenuhi minimum untuk setiap seri yang dilanjutkan (atau seri ditolak dan dilaporkan)
+  - [x] Tanggal batas tertulis sebelum `select` pertama
+- **Bukti tinjauan H7:** seluruh tiga seri berstatus Gerbang 1 `PASS`; masing-masing mencatat 712 label latih layak (minimum 200; margin +512), validasi 157 hari/151 origin (minimum 36 hari/30 origin; margin +121 hari/+121 origin), dan uji 157 hari/151 origin (minimum 66 hari/60 origin; margin +91 hari/+91 origin). OD-07 dicatat pukul 14:35:01 UTC sebelum pemeriksaan `select` pertama pukul 14:50:21 UTC. Tidak ada seri yang ditolak.
+- **Persetujuan (2026-12-14):** pemilik proyek menyetujui hasil Gerbang 2 dan mengizinkan P5 dimulai. Persetujuan tercatat di `data/DECISIONS.md`; tidak ada training pada T4.4.
 
 ---
 
@@ -1367,3 +1369,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.31 | 2026-12-14 | Clear T4.1: tambah stage CLI `train features`, keluaran Lapisan 2 per seri dari builder fitur bersama; simpan hanya target observed, log alasan/jumlah baris dibuang, dan flag imputasi untuk sensitivitas; 13 tes terkait lulus; hasil nyata lokal 1.026 baris tanpa NaN per seri |
 | 0.2.32 | 2026-12-14 | Clear T4.2: tambah CLI `train split` dan SplitPlan JSON per seri; verifikasi 712 label latih aktual, blok 731/157/157, 151 origin validasi/uji, serta config_hash; perbarui T20/T18 dan catat keputusan sebelum training. Lima tes split dan regression penuh 765 tes lulus |
 | 0.2.33 | 2026-12-14 | Clear T4.3: jalankan Gerbang 3 lewat CLI, verifikasi T09 pada target Lapisan 2 nyata, dan cegah `select` saat bukti Gate 2/3 hilang atau kedaluwarsa; 21 tes leakage dan 11 tes terarah lulus |
+| 0.2.34 | 2026-12-14 | Tinjau bukti Gerbang 2 untuk tiga seri; margin minimum latih/validasi/uji terukur dan OD-07 mendahului `select`; rekomendasi lanjut P5 dicatat menunggu persetujuan pemilik proyek |
+| 0.2.35 | 2026-12-14 | Clear T4.4 setelah pemilik proyek menyetujui hasil Gerbang 2 dan mengizinkan P5 dimulai; tidak ada perubahan split atau training pada task ini |
