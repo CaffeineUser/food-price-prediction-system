@@ -14,6 +14,8 @@ data/reports/
 # Log lokal dan artefak sementara lingkungan pengembangan
 logs/
 reports/runs/
+reports/baseline_validation.csv
+reports/baseline_validation_sanity.json
 __pycache__/
 *.py[cod]
 *$py.class

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -20,6 +22,8 @@ import pandas as pd
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import DataValidationError, GateFailedError, LeakageTestFailedError, OfflineError
+from src.evaluate import compute_metrics, rolling_origin_eval
+from src.estimators import NaiveEstimator, SeasonalNaive7Estimator
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
     add_gap_length_and_segments,
@@ -41,7 +45,8 @@ from src.preprocessing import (
 )
 from src.quality import QualityContext, QualityReport, run_checks, write_quality_reports
 from src.raw_manifest import RawManifestVerification, result_messages, verify_raw_manifest
-from src.splits import make_split, origins
+from src.schemas import ForecastSpec
+from src.splits import SplitPlan, make_split, origins
 
 
 # Explicit source schema formats from data-spec §4.1; unknown sources fail rather than guess.
@@ -607,6 +612,275 @@ def stage_check(context: RunContext) -> dict[str, Any]:
     return status
 
 
+def _read_validation_history(context: RunContext, series_ids: set[str], val_end: pd.Timestamp
+                             ) -> dict[str, tuple[pd.Series, pd.Series]]:
+    """Stream Layer 1 history through val_end without parsing any post-validation prices."""
+    required = {"date", "series_id", "price_idr", "obs_status"}
+    rows: dict[str, list[tuple[pd.Timestamp, float, str]]] = {series_id: [] for series_id in series_ids}
+    last_date: dict[str, pd.Timestamp] = {}
+    try:
+        with context.prices_clean_path.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or not required.issubset(reader.fieldnames):
+                raise DataValidationError("Skema Lapisan 1 tidak lengkap untuk baseline validasi.",
+                                          code="E-SELECT-INPUT",
+                                          log_detail=f"missing columns={sorted(required - set(reader.fieldnames or ()))}")
+            for row_number, row in enumerate(reader, start=2):
+                series_id = str(row.get("series_id", "")).strip()
+                if series_id not in series_ids:
+                    raise DataValidationError("Lapisan 1 memuat seri di luar SplitPlan.", code="E-SELECT-INPUT",
+                                              log_detail=f"row={row_number}, series_id={series_id!r}")
+                try:
+                    target_date = pd.Timestamp(date.fromisoformat(str(row["date"])))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise DataValidationError("Lapisan 1 memuat tanggal tidak valid pada input baseline.",
+                                              code="E-SELECT-INPUT", log_detail=f"row={row_number}") from exc
+                if series_id in last_date and target_date <= last_date[series_id]:
+                    raise DataValidationError("Tanggal Lapisan 1 baseline harus unik dan berurutan per seri.",
+                                              code="E-SELECT-INPUT", log_detail=f"row={row_number}, series_id={series_id}")
+                last_date[series_id] = target_date
+                if target_date > val_end:
+                    # Post-validation values are not interpreted, converted, or retained.
+                    continue
+                raw_price = str(row.get("price_idr", "")).strip()
+                parsed_price = pd.to_numeric(raw_price, errors="coerce")
+                status = str(row.get("obs_status", "")).strip()
+                if not status:
+                    raise DataValidationError("Status observasi kosong pada input baseline.", code="E-SELECT-INPUT",
+                                              log_detail=f"row={row_number}, series_id={series_id}")
+                if raw_price and pd.isna(parsed_price):
+                    raise DataValidationError("Harga non-numerik ditemukan sebelum val_end.", code="E-SELECT-INPUT",
+                                              log_detail=f"row={row_number}, series_id={series_id}")
+                if pd.notna(parsed_price) and not math.isfinite(float(parsed_price)):
+                    raise DataValidationError("Harga tidak terhingga ditemukan sebelum val_end.", code="E-SELECT-INPUT",
+                                              log_detail=f"row={row_number}, series_id={series_id}")
+                rows[series_id].append((target_date, float(parsed_price) if pd.notna(parsed_price) else float("nan"),
+                                        status))
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DataValidationError("Lapisan 1 tidak dapat dibaca untuk baseline validasi.", code="E-SELECT-INPUT",
+                                  log_detail=str(exc)) from exc
+
+    result: dict[str, tuple[pd.Series, pd.Series]] = {}
+    for series_id, items in rows.items():
+        if not items:
+            raise DataValidationError("Riwayat validasi tidak tersedia untuk seri.", code="E-SELECT-INPUT",
+                                      log_detail=f"series_id={series_id}")
+        index = pd.DatetimeIndex([item[0] for item in items], name="date")
+        if (not index.is_unique or not index.is_monotonic_increasing
+                or not index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()
+                or index.max() != val_end):
+            raise DataValidationError("Riwayat baseline harus kontinu harian dan berakhir di val_end.",
+                                      code="E-SELECT-INPUT", log_detail=f"series_id={series_id}")
+        price = pd.Series([item[1] for item in items], index=index, dtype="float64", name="price_idr")
+        status = pd.Series([item[2] for item in items], index=index, dtype="string", name="obs_status")
+        result[series_id] = (price, status)
+    return result
+
+
+def _validation_split_plan(context: RunContext, series_id: str) -> SplitPlan:
+    path = context.processed_dir / f"split_plan_{series_id}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload["series_id"] != series_id or payload["config_hash"] != context.config.hash():
+            raise ValueError("series_id/config_hash SplitPlan tidak cocok")
+        train_start = pd.Timestamp(payload["train"]["start"])
+        train_end = pd.Timestamp(payload["train"]["end"])
+        val_start = pd.Timestamp(payload["validation"]["start"])
+        val_end = pd.Timestamp(payload["validation"]["end"])
+        test_start = pd.Timestamp(payload["test"]["start"])
+        test_end = pd.Timestamp(payload["test"]["end"])
+        split_cfg = context.config.ml["split"]
+        if (train_end.strftime("%Y-%m-%d") != str(split_cfg["train_end"])
+                or val_end.strftime("%Y-%m-%d") != str(split_cfg["val_end"])
+                or test_end.strftime("%Y-%m-%d") != str(split_cfg["test_end"])
+                or val_start != train_end + pd.Timedelta(days=1)
+                or test_start != val_end + pd.Timedelta(days=1)):
+            raise ValueError("batas tanggal SplitPlan tidak sesuai OD-07/config")
+        plan = SplitPlan(
+            train=pd.date_range(train_start, train_end, freq="D", name="date"),
+            validation=pd.date_range(val_start, val_end, freq="D", name="date"),
+            test=pd.date_range(test_start, test_end, freq="D", name="date"),
+            train_end=train_end, val_end=val_end, test_end=test_end,
+            horizon=int(payload["horizon"]), origin_step_days=int(payload["origin_step_days"]),
+        )
+        if plan.horizon != int(context.config.ml["horizon"]):
+            raise ValueError("horizon SplitPlan tidak cocok dengan konfigurasi")
+        if len(origins(plan, "validation")) != int(payload["validation"]["origins"]):
+            raise ValueError("jumlah origin validasi tidak cocok dengan SplitPlan")
+        return plan
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise GateFailedError("SplitPlan validasi tidak tersedia atau tidak konsisten.", code="E-GATE",
+                              log_detail=f"series_id={series_id}: {exc}") from exc
+
+
+def _expected_naive_evaluation(price: pd.Series, status: pd.Series, validation_origins: pd.DatetimeIndex,
+                               horizon: int, exclude_imputed_targets: bool) -> pd.DataFrame:
+    expected: list[dict[str, Any]] = []
+    for origin in validation_origins:
+        if origin not in price.index or pd.isna(price.loc[origin]):
+            raise GateFailedError("Baseline naive gagal: harga y(T) tidak tersedia pada origin validasi.",
+                                  code="E-GATE", log_detail=f"origin={origin.date()}")
+        last_observed = float(price.loc[origin])
+        for step in range(1, horizon + 1):
+            target_date = origin + pd.Timedelta(days=step)
+            actual = price.get(target_date, float("nan"))
+            target_status = status.get(target_date, "missing")
+            if pd.isna(actual) or (exclude_imputed_targets and target_status == "imputed_ffill"):
+                continue
+            expected.append({"origin": origin, "h": step, "y": float(actual), "y_hat": last_observed,
+                             "target_status": str(target_status)})
+    return pd.DataFrame(expected, columns=["origin", "h", "y", "y_hat", "target_status"])
+
+
+def _write_baseline_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", delete=False,
+                                         dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp") as stream:
+            temp_path = Path(stream.name)
+            frame.to_csv(stream, index=False, encoding="utf-8", lineterminator="\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, destination)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
+
+
+def stage_select(context: RunContext) -> dict[str, Any]:
+    """Run naive baselines on validation origins only and verify the evaluation toolchain."""
+    gate_status = require_select_prerequisites(context)
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
+    if not series_ids:
+        raise GateFailedError("Baseline validasi gagal: SplitPlan tidak ditemukan.", code="E-GATE")
+    plans = {series_id: _validation_split_plan(context, series_id) for series_id in sorted(series_ids)}
+    val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
+    histories = _read_validation_history(context, series_ids, val_end)
+    if set(histories) != set(plans):
+        raise DataValidationError("Seri Lapisan 1 tidak cocok dengan seri SplitPlan.", code="E-SELECT-INPUT")
+
+    horizon = int(context.config.ml["horizon"])
+    exclude_imputed = bool(context.config.ml["eval"]["exclude_imputed_targets"])
+    output_rows: list[pd.DataFrame] = []
+    sanity: dict[str, dict[str, Any]] = {}
+    for series_id in sorted(series_ids):
+        plan = plans[series_id]
+        price, status = histories[series_id]
+        validation_origins = origins(plan, "validation")
+        models = (
+            ("naive", NaiveEstimator(), ("lag_1",)),
+            ("seasonal_naive_7", SeasonalNaive7Estimator(), ("lag_7",)),
+        )
+        expected_naive = _expected_naive_evaluation(price, status, validation_origins, horizon, exclude_imputed)
+        expected_n = expected_naive.groupby("h").size().reindex(range(1, horizon + 1), fill_value=0).astype(int)
+        per_model_sanity: dict[str, Any] = {}
+        for model_name, estimator, feature_names in models:
+            spec = ForecastSpec(
+                series_id=series_id, estimator=estimator, feature_names=feature_names, target_mode="level",
+                unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm=model_name,
+                model_version="baseline-v1",
+                train_price_min=None, train_price_max=None,
+            )
+            evaluated = rolling_origin_eval(price, spec, validation_origins, context.config,
+                                            target_status=status, exclude_imputed_targets=exclude_imputed)
+            metrics = compute_metrics(evaluated, context.config)
+            observed_n = metrics.set_index("h")["n"].reindex(range(1, horizon + 1), fill_value=0).astype(int)
+            if not observed_n.equals(expected_n):
+                raise GateFailedError("Baseline validasi gagal: n_h tidak sesuai target layak yang diharapkan.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={model_name}, "
+                                      f"expected={expected_n.to_dict()}, observed={observed_n.to_dict()}")
+            origins_used = int(evaluated.attrs.get("origins_used", 0))
+            origins_excluded = int(evaluated.attrs.get("origins_excluded", 0))
+            if origins_used != len(validation_origins) or origins_excluded:
+                raise GateFailedError("Baseline validasi gagal: tidak seluruh origin valid dapat dievaluasi.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={model_name}, "
+                                      f"requested={len(validation_origins)}, used={origins_used}, "
+                                      f"excluded={origins_excluded}")
+
+            naive_constant = None
+            manual_mae_match = None
+            if model_name == "naive":
+                actual_frame = evaluated.sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True)
+                expected_frame = expected_naive.sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True)
+                naive_constant = (
+                    len(actual_frame) == len(expected_frame)
+                    and actual_frame["origin"].equals(expected_frame["origin"])
+                    and actual_frame["h"].equals(expected_frame["h"])
+                    and actual_frame["target_status"].astype(str).equals(expected_frame["target_status"].astype(str))
+                    and actual_frame["y"].astype(float).equals(expected_frame["y"].astype(float))
+                    and actual_frame["y_hat"].astype(float).equals(expected_frame["y_hat"].astype(float))
+                )
+                if not naive_constant:
+                    raise GateFailedError("Baseline naive gagal: tujuh prediksi per origin tidak sama dengan y(T).",
+                                          code="E-GATE", log_detail=f"series_id={series_id}")
+                naive_metrics = metrics.set_index("h")
+                manual_mae_match = True
+                for step in range(1, horizon + 1):
+                    expected_values = expected_frame.loc[expected_frame["h"] == step]
+                    manual_mae = float((expected_values["y_hat"] - expected_values["y"]).abs().mean())
+                    measured_mae = float(naive_metrics.loc[step, "MAE"])
+                    if not math.isclose(manual_mae, measured_mae, rel_tol=1e-12, abs_tol=1e-9):
+                        manual_mae_match = False
+                        break
+                if not manual_mae_match:
+                    raise GateFailedError("Baseline naive gagal: MAE_h berbeda dari hitungan manual.",
+                                          code="E-GATE", log_detail=f"series_id={series_id}")
+
+            records = metrics.copy()
+            records.insert(0, "series_id", series_id)
+            records.insert(1, "model", model_name)
+            records.insert(2, "config", "default")
+            records.insert(3, "split", "validation")
+            records["n_expected"] = [int(expected_n.loc[int(h)]) if isinstance(h, int) else int(expected_n.sum())
+                                     for h in records["h"]]
+            records["origins_requested"] = len(validation_origins)
+            records["origins_used"] = origins_used
+            records["pairs_excluded"] = int(evaluated.attrs.get("pairs_excluded", 0))
+            records["origin_start"] = validation_origins.min().date().isoformat()
+            records["origin_end"] = validation_origins.max().date().isoformat()
+            records["naive_constant_y_T"] = naive_constant
+            records["manual_MAE_match"] = manual_mae_match
+            output_rows.append(records)
+
+            by_h = metrics.loc[metrics["h"].isin(range(1, horizon + 1))].set_index("h")["MAE"]
+            h1, h7 = float(by_h.loc[1]), float(by_h.loc[horizon])
+            mae_deltas = {
+                str(h): float(by_h.loc[h] - by_h.loc[h - 1])
+                for h in range(2, horizon + 1)
+            }
+            per_model_sanity[model_name] = {
+                "n_h": {str(h): int(observed_n.loc[h]) for h in range(1, horizon + 1)},
+                "mae_by_horizon": {str(h): float(by_h.loc[h]) for h in range(1, horizon + 1)},
+                "mae_delta_from_previous_horizon": mae_deltas,
+                "mae_h7_to_h1_ratio": float(h7 / h1) if h1 else None,
+                "mae_non_decreasing": bool(all(float(by_h.loc[h]) >= float(by_h.loc[h - 1])
+                                                for h in range(2, horizon + 1))),
+                "naive_constant_y_T": naive_constant,
+                "manual_MAE_match": manual_mae_match,
+            }
+        sanity[series_id] = per_model_sanity
+
+    output = pd.concat(output_rows, ignore_index=True)
+    summary = {
+        "config_hash": context.config.hash(), "split": "validation",
+        "train_end": context.config.ml["split"]["train_end"],
+        "val_end": context.config.ml["split"]["val_end"],
+        "origins_requested_per_series": len(origins(plans[sorted(plans)[0]], "validation")),
+        "gate3_checked_at": gate_status["checked_at"], "series": sanity,
+    }
+    reports_dir = context.project_root / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = reports_dir / "baseline_validation.csv"
+    json_path = reports_dir / "baseline_validation_sanity.json"
+    _write_baseline_csv_atomic(output, csv_path)
+    _write_json_atomic(summary, json_path)
+    context.logger.info("validation baselines written series=%d rows=%d csv=%s sanity=%s",
+                        len(series_ids), len(output), csv_path, json_path)
+    return summary
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -800,10 +1074,8 @@ def main(argv: list[str] | None = None) -> int:
             stage_check(context)
             return 0
         if args.command == "select":
-            require_select_prerequisites(context)
-            print("Gerbang 2 dan 3 terpenuhi, tetapi seleksi model akan diimplementasikan pada T5.2.",
-                  file=sys.stderr)
-            return 1
+            stage_select(context)
+            return 0
         return 0
     except OfflineError as exc:
         if context is not None:
