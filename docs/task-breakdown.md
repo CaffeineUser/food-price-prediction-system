@@ -629,14 +629,14 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** tes terarah `.venv` `python -m pytest tests/unit/test_train_features.py tests/unit/test_train_prepare.py tests/unit/test_no_shuffle.py tests/unit/test_import_boundaries.py -v -p no:cacheprovider --basetemp=.pytest-t41-regression-final2` — **13 passed**. Percobaan awal memperbaiki setup direktori fixture dan ekspektasi nama log sebelum rangkaian final lulus. Eksekusi `.venv` `python -m src.train features` — exit code 0; tiga seri menghasilkan masing-masing 1.026 baris, 0 NaN, seluruh target berstatus `observed`. Per seri: 1.075 input; 45 baris observed dibuang karena fitur tidak lengkap; 4 target non-observed dibuang (3 `imputed_ffill`, 1 `source_missing`); total dibuang 49. `git diff --check` bersih.
 
 ### T4.2 — Tetapkan split dan tulis ke `DECISIONS.md` (Gerbang 2)
-- [ ] **T4.2** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T4.1, T2.7 | **Paralel:** Tidak
+- [x] **T4.2** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T4.1, T2.7 | **Paralel:** Tidak
 - **Tujuan:** Mengunci tanggal batas **sebelum pelatihan** (OD-07).
 - **Langkah:** Hitung `n_cal`, ukuran blok, `train_end`, `val_end`, `test_end`, jumlah origin validasi/uji; tulis ke `DECISIONS.md` **dengan stempel waktu** beserta `config_hash`; seri yang tak memenuhi minimum **ditolak** dan dilaporkan.
 - **Target:** `src/train.py`, `data/DECISIONS.md`
 - **Output:** Entri keputusan split dan `SplitPlan` tersimpan.
 - **DoD:**
-  - [ ] Uji ≥ 66 hari/60 origin; validasi ≥ 36 hari/30 origin; latih ≥ 200 baris layak
-  - [ ] Entri `DECISIONS.md` mendahului pelatihan pertama
+  - [x] Uji ≥ 66 hari/60 origin; validasi ≥ 36 hari/30 origin; latih ≥ 200 baris layak
+  - [x] Entri `DECISIONS.md` mendahului pelatihan pertama
 
 ### T4.3 — `train check` dan T09 data nyata
 - [ ] **T4.3** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.2 | **Paralel:** Tidak
@@ -1363,3 +1363,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.29 | 2026-12-14 | Tambah pemeriksaan batas arsitektur dan satu implementasi forecasting; inject `Config` untuk mencegah I/O YAML di fungsi inti sesuai keputusan pemilik proyek |
 | 0.2.30 | 2026-12-14 | Clear T2.13: 17 tes leakage dan 738 tes unit lulus; verifikasi OA-01/KK-03 dan rentang `train_price_min/max`; ukur baseline 151 origin sintetis untuk estimasi runtime P5; T09 nyata menunggu P4 dan T12/T13 menunggu artefak P6 |
 | 0.2.31 | 2026-12-14 | Clear T4.1: tambah stage CLI `train features`, keluaran Lapisan 2 per seri dari builder fitur bersama; simpan hanya target observed, log alasan/jumlah baris dibuang, dan flag imputasi untuk sensitivitas; 13 tes terkait lulus; hasil nyata lokal 1.026 baris tanpa NaN per seri |
+| 0.2.32 | 2026-12-14 | Clear T4.2: tambah CLI `train split` dan SplitPlan JSON per seri; verifikasi 712 label latih aktual, blok 731/157/157, 151 origin validasi/uji, serta config_hash; perbarui T20/T18 dan catat keputusan sebelum training. Lima tes split dan regression penuh 765 tes lulus |

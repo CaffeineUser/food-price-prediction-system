@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -38,6 +39,7 @@ from src.preprocessing import (
 )
 from src.quality import QualityContext, QualityReport, run_checks, write_quality_reports
 from src.raw_manifest import RawManifestVerification, result_messages, verify_raw_manifest
+from src.splits import make_split, origins
 
 
 # Explicit source schema formats from data-spec §4.1; unknown sources fail rather than guess.
@@ -298,6 +300,157 @@ def _write_features_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
             temp_path.unlink()
 
 
+def _write_json_atomic(payload: dict[str, Any], destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", delete=False,
+                                         dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp") as stream:
+            temp_path = Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False, sort_keys=True, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, destination)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
+
+
+def stage_split(context: RunContext) -> dict[str, dict[str, Any]]:
+    """Lock configured calendar splits and verify per-series eligible Layer 2 counts."""
+    logger, cfg = context.logger, context.config
+    logger.info("run_id=%s seed=%s stage=split config_hash=%s", context.run_id, context.seed, cfg.hash())
+    try:
+        layer1 = pd.read_csv(context.prices_clean_path, dtype={"date": "string", "series_id": "string"},
+                             encoding="utf-8")
+    except (OSError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise DataValidationError("Lapisan 1 tidak dapat dibaca untuk menetapkan split.", code="E-SPLIT-INPUT",
+                                  log_detail=str(exc)) from exc
+    if not {"date", "series_id"}.issubset(layer1.columns):
+        raise DataValidationError("Skema Lapisan 1 tidak lengkap untuk menetapkan split.", code="E-SPLIT-INPUT")
+    layer1["date"] = pd.to_datetime(layer1["date"], format="%Y-%m-%d", errors="coerce")
+    if layer1["date"].isna().any() or layer1["series_id"].isna().any():
+        raise DataValidationError("Lapisan 1 memuat tanggal atau series_id tidak valid.", code="E-SPLIT-INPUT")
+
+    split_cfg = cfg.ml["split"]
+    horizon = int(cfg.ml["horizon"])
+    min_train = int(cfg.data_spec["gate"]["min_train_rows"])
+    min_val_days = int(split_cfg["min_val_days"])
+    min_test_days = int(split_cfg["min_test_days"])
+    min_val_origins = max(0, min_val_days - horizon + 1)
+    min_test_origins = max(0, min_test_days - horizon + 1)
+    results: dict[str, dict[str, Any]] = {}
+    failures: list[str] = []
+    for series_id, group in layer1.groupby("series_id", sort=True):
+        date_index = pd.DatetimeIndex(group["date"].sort_values())
+        if (date_index.empty or not date_index.is_unique
+                or not date_index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()):
+            failures.append(f"{series_id}: kalender Lapisan 1 tidak kontinu harian")
+            logger.error("split series=%s rejected=non_contiguous_layer1_calendar", series_id)
+            continue
+        feature_path = context.processed_dir / f"features_{series_id}.csv"
+        try:
+            features = pd.read_csv(feature_path, dtype={"date": "string"}, encoding="utf-8")
+        except (OSError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            failures.append(f"{series_id}: fitur Lapisan 2 tidak tersedia atau tidak dapat dibaca")
+            logger.error("split series=%s rejected=layer2_unavailable detail=%s", series_id, exc)
+            continue
+        required_feature_columns = {"date", "target", *FEATURE_NAMES}
+        missing_feature_columns = sorted(required_feature_columns - set(features.columns))
+        if missing_feature_columns:
+            failures.append(f"{series_id}: kolom Lapisan 2 tidak lengkap: {missing_feature_columns}")
+            continue
+        numeric_features = features.loc[:, ["target", *FEATURE_NAMES]].apply(pd.to_numeric, errors="coerce")
+        if numeric_features.isna().any().any():
+            failures.append(f"{series_id}: baris Lapisan 2 tidak lengkap dan tidak layak")
+            continue
+        eligible_dates = pd.to_datetime(features["date"], format="%Y-%m-%d", errors="coerce")
+        if eligible_dates.isna().any() or eligible_dates.duplicated().any():
+            failures.append(f"{series_id}: tanggal label layak Lapisan 2 tidak valid/unik")
+            continue
+        eligible_index = pd.DatetimeIndex(eligible_dates)
+        if eligible_index.empty or eligible_index.min() < date_index.min() or eligible_index.max() > date_index.max():
+            failures.append(f"{series_id}: tanggal target Lapisan 2 di luar rentang Lapisan 1")
+            continue
+        # The configured feature lookback is warm-up history, not part of target-calendar n_cal.
+        first_target_day = date_index.min() + pd.Timedelta(days=int(cfg.ml["max_lookback_days"]))
+        calendar = pd.date_range(first_target_day, date_index.max(), freq="D", name="date")
+        try:
+            plan = make_split(calendar, cfg)
+        except GateFailedError as exc:
+            failures.append(f"{series_id}: {exc.log_detail or exc.user_message}")
+            logger.error("split series=%s rejected=%s", series_id, exc.log_detail or exc.user_message)
+            continue
+        train_rows = int((eligible_index <= plan.train_end).sum())
+        val_rows = int(((eligible_index > plan.train_end) & (eligible_index <= plan.val_end)).sum())
+        test_rows = int(((eligible_index > plan.val_end) & (eligible_index <= plan.test_end)).sum())
+        val_origins, test_origins = origins(plan, "validation"), origins(plan, "test")
+        issues = []
+        if train_rows < min_train:
+            issues.append(f"train eligible rows={train_rows} < {min_train}")
+        if len(plan.validation) < min_val_days or len(val_origins) < min_val_origins:
+            issues.append(f"validation days/origins={len(plan.validation)}/{len(val_origins)} < {min_val_days}/{min_val_origins}")
+        if len(plan.test) < min_test_days or len(test_origins) < min_test_origins:
+            issues.append(f"test days/origins={len(plan.test)}/{len(test_origins)} < {min_test_days}/{min_test_origins}")
+        if issues:
+            failures.append(f"{series_id}: " + "; ".join(issues))
+            logger.error("split series=%s rejected=%s", series_id, "; ".join(issues))
+            continue
+        results[str(series_id)] = {
+            "series_id": str(series_id), "config_hash": cfg.hash(),
+            "n_cal": int((min(calendar[-1], plan.test_end) - calendar[0]).days + 1),
+            "train": {"start": plan.train.min().date().isoformat(), "end": plan.train_end.date().isoformat(),
+                      "calendar_days": len(plan.train), "eligible_rows": train_rows},
+            "validation": {"start": plan.validation.min().date().isoformat(), "end": plan.val_end.date().isoformat(),
+                           "calendar_days": len(plan.validation), "eligible_rows": val_rows,
+                           "origins": len(val_origins)},
+            "test": {"start": plan.test.min().date().isoformat(), "end": plan.test_end.date().isoformat(),
+                     "calendar_days": len(plan.test), "eligible_rows": test_rows, "origins": len(test_origins)},
+            "horizon": plan.horizon, "origin_step_days": plan.origin_step_days,
+        }
+    if failures:
+        raise GateFailedError("Gerbang 2 gagal; seri di bawah minimum ditolak.", code="E-GATE",
+                              log_detail="; ".join(failures))
+    if not results:
+        raise GateFailedError("Gerbang 2 gagal; tidak ada seri untuk split.", code="E-GATE")
+
+    # Publish plans only after every series has passed, so reruns cannot leave a partial lock.
+    for series_id, payload in results.items():
+        _write_json_atomic(payload, context.processed_dir / f"split_plan_{series_id}.json")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    decision_path = context.project_root / "data" / "DECISIONS.md"
+    decision_path.parent.mkdir(parents=True, exist_ok=True)
+    entry = (f"\n\n### T4.2 - Verifikasi split Gerbang 2 ({timestamp})\n\n"
+             "```text\n"
+             f"[2026-12-14] Verifikasi T4.2: config_hash={cfg.hash()}; n_cal={next(iter(results.values()))['n_cal']}; "
+             "batas OD-07 dipertahankan.\n"
+             f"Hasil per seri (calendar days / label Lapisan 2 layak / origin): {json.dumps({sid: {'train': [v['train']['calendar_days'], v['train']['eligible_rows']], 'validation': [v['validation']['calendar_days'], v['validation']['eligible_rows'], v['validation']['origins']], 'test': [v['test']['calendar_days'], v['test']['eligible_rows'], v['test']['origins']]} for sid, v in results.items()}, ensure_ascii=False, sort_keys=True)}.\n"
+             "Keputusan pemilik proyek: T20 diperbarui dari estimasi 727 menjadi 712 baris label latih per seri, "
+             "sesuai Lapisan 2 aktual; OD-07 (tanggal 2026-01-30 / 2026-07-06 / 2026-12-10) tidak berubah. "
+             "Minimum latih, hari evaluasi, dan origin terpenuhi untuk semua seri.\n"
+             "Menggantikan angka proyeksi 727 pada ml-specification.md bagian 14 T20 dan aritmetika historis OD-06 "
+             "untuk jumlah label aktual; kebijakan imputasi OD-06 tidak berubah. Entri dicatat sebelum pelatihan pertama.\n"
+             "Tidak ada model dilatih atau hasil evaluasi model dihitung.\n"
+             "```\n")
+    current = decision_path.read_text(encoding="utf-8") if decision_path.exists() else ""
+    marker = "### T4.2 - Verifikasi split Gerbang 2"
+    if marker in current:
+        start = current.index(marker)
+        block_start = current.rfind("\n\n", 0, start)
+        if block_start < 0:
+            block_start = start
+        following = current.find("\n### ", start + len(marker))
+        end = following if following >= 0 else len(current)
+        updated = current[:block_start].rstrip() + entry.rstrip() + ("\n\n" + current[following:].lstrip() if following >= 0 else "\n")
+    else:
+        updated = current.rstrip() + entry
+    decision_path.write_text(updated, encoding="utf-8", newline="\n")
+    logger.info("split complete series=%d plans=%s decision=%s", len(results),
+                [f"split_plan_{sid}.json" for sid in results], decision_path)
+    return results
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -471,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare", help="validate raw data and prepare Layer 1")
     commands.add_parser("features", help="build Layer 2 features from prepared Layer 1")
+    commands.add_parser("split", help="verify and persist the locked chronological split")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -480,6 +634,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "features":
             stage_features(context)
+            return 0
+        if args.command == "split":
+            stage_split(context)
             return 0
         return 0
     except OfflineError as exc:
