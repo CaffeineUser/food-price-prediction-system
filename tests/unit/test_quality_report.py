@@ -49,13 +49,14 @@ def test_t37_imputed_targets_excluded_from_eligible_label_counts():
     assert report.eligible_rows["eligible_label_rows"] == len(dates) - 31
 
 
-def test_t37_v14_pending_fails_gate_with_reason_and_serializes_schema(tmp_path):
+def test_t312_v14_evaluates_and_unavailable_gate_dependencies_still_fail_closed(tmp_path):
     df = layer1(pd.date_range("2025-01-01", "2026-12-10", freq="D"))
     series = run_checks(df, load_config()).series_reports[0]
-    assert series.checks[13].status == "not_evaluated"
+    assert series.checks[13].status == "pass"
     assert series.checks[13].severity == "WARN"
+    assert series.checks[13].details["candidate_window_count"] == 0
     assert series.gate_status == "FAIL"
-    assert any("breakpoint criterion unverified" in reason for reason in series.decisions)
+    assert not any("V14" in reason for reason in series.decisions)
 
     paths = write_quality_reports(QualityReport((series,)), tmp_path)
     assert paths == (tmp_path / "quality_report_rice.json",)

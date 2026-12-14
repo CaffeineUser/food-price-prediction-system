@@ -128,6 +128,8 @@ OUT_OF_RANGE = [
     ("data_spec", "ffill_limit_days", 1.5),
     ("data_spec", "gate.max_pct_missing_raw", 1.5),
     ("data_spec", "gate.max_pct_imputed", -0.1),
+    ("data_spec", "gate.v14_median_window_days", 0),
+    ("data_spec", "gate.v14_shift_warn_pct", 0),
     ("data_spec", "gate.min_train_rows", 0),
     ("data_spec", "outlier.daily_change_flag_pct", 0),
     ("data_spec", "inference.max_staleness_days_warn", True),          # bool bukan int

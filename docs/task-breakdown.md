@@ -1,8 +1,8 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.11 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.11` selesai; OD-02, OD-05, dan OD-08 ditetapkan; `T3.12` masih pending).
+> **Status:** v0.2.13 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
-> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.4), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
+> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
 > **Fungsi dokumen:** Daftar pekerjaan utama untuk pengembang atau AI Agent. Dokumen ini **tidak mengubah** spesifikasi; ia memecah `implementation-plan.md` (T0–T9) menjadi task kecil yang dapat dieksekusi dan dilacak. Jika terjadi konflik, dokumen spesifikasi menang dan konflik dicatat di `data/DECISIONS.md`.
 
@@ -504,7 +504,7 @@ JALUR PARALEL:
 - **DoD:**
   - [x] Setiap pemeriksaan menghasilkan ID, status, severity, pesan, dan details sesuai kontrak; pemeriksaan wajib BLOCK yang tak dapat dievaluasi fail-closed (review independen Model High: PASS WITH NOTES)
   - [x] Frekuensi bulanan/triwulanan ditolak oleh pemeriksaan kontinuitas kalender harian V08 (FR-DAT-005); dites eksplisit untuk data bulanan dan triwulanan.
-- **Catatan verifikasi:** 72 tes quality lulus; regression 658 lulus; raw manifest PASS (7 berkas); `git diff --check` bersih. Review independen Model High: PASS WITH NOTES. Report menyatakan `holiday_share`, `identical_removed`, dan `breakpoints` sebagai tidak tersedia (`None`) dari input saat ini.
+- **Catatan verifikasi historis T3.6:** 72 tes quality lulus; regression 658 lulus; raw manifest PASS (7 berkas); `git diff --check` bersih. Review independen Model High: PASS WITH NOTES. Pada implementasi saat itu, report menyatakan `holiday_share`, `identical_removed`, dan `breakpoints` sebagai tidak tersedia (`None`); V14 kemudian mengisi `breakpoints` untuk kandidat pada T3.12.
 
 ### T3.7 — Laporan kualitas, `gate_status`, dan proyeksi baris layak latih
 - [x] **T3.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.6 | **Paralel:** Tidak
@@ -517,7 +517,7 @@ JALUR PARALEL:
 - **DoD:**
   - [x] Seri yang gagal dilaporkan beserta alasan; tidak dipaksa lolos
   - [x] Proyeksi baris layak tersimpan di laporan
-- **Catatan implementasi:** `run_checks()` menyimpan `eligible_rows` berdasarkan seluruh katalog fitur, label nonmissing, dan batas train/validasi/test dari konfigurasi; target `imputed_ffill` dikeluarkan dari label. `write_quality_reports(report, output_dir)` menulis JSON deterministik per seri. Gate gagal-aman bila kriteria wajib belum terbukti; khususnya V14 masih `not_evaluated`, sehingga breakpoint belum dapat dinyatakan terjelaskan. Margin jumlah baris dicatat tanpa menambahkan ambang tipis baru.
+- **Catatan implementasi:** `run_checks()` menyimpan `eligible_rows` berdasarkan seluruh katalog fitur, label nonmissing, dan batas train/validasi/test dari konfigurasi; target `imputed_ffill` dikeluarkan dari label. `write_quality_reports(report, output_dir)` menulis JSON deterministik per seri. Gate gagal-aman bila kriteria wajib belum terbukti; pada implementasi awal sebelum T3.12, V14 masih `not_evaluated`. Kriteria dan hasil aktual V14 dicatat pada T3.12 di bawah. Margin jumlah baris dicatat tanpa menambahkan ambang baris tipis baru.
 
 ### T3.8 — `train prepare` dan penyimpanan Lapisan 1
 - [x] **T3.8** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T3.1, T3.5, T3.7 | **Paralel:** Tidak
@@ -560,18 +560,20 @@ JALUR PARALEL:
 - **Output:** Keputusan data terkunci.
 - **DoD:**
   - [x] OD-02, OD-05, dan OD-08 berstatus ditetapkan dengan alasan; OD-06 sudah ditetapkan (lihat `data/DECISIONS.md`)
-- **Catatan implementasi/verifikasi:** OD-02 ditetapkan sebagai Sumatera Utara sejak T1.5. Pemilik proyek menyetujui OD-05 pada 2026-12-14: PASS ≤ 7 hari, WARN > 7 sampai 30 hari, BLOCK > 30 hari; V16 memakai umur terhadap `retrieved_at` WIB dan inference terhadap tanggal kini WIB. V16 dan tes batasnya telah diperbarui; konfigurasi 7/30 tidak berubah. Pemilik proyek juga menetapkan OD-08 pada 2026-12-14: satu model terpisah per `series_id`, dengan algoritma dapat dipilih berbeda per seri mengikuti OML-06. Ketiga seri tetap dalam cakupan karena laporan Gerbang 1 terakhir semuanya berhenti pada V14 `not_evaluated`; tidak ada hasil parsial yang membenarkan pengurangan cakupan. Semua keputusan T3.11 terdokumentasi; belum ada model dilatih atau metrik dihitung.
+- **Catatan implementasi/verifikasi T3.11:** OD-02 ditetapkan sebagai Sumatera Utara sejak T1.5. Pemilik proyek menyetujui OD-05 pada 2026-12-14: PASS ≤ 7 hari, WARN > 7 sampai 30 hari, BLOCK > 30 hari; V16 memakai umur terhadap `retrieved_at` WIB dan inference terhadap tanggal kini WIB. V16 dan tes batasnya telah diperbarui; konfigurasi 7/30 tidak berubah. Pemilik proyek juga menetapkan OD-08 pada 2026-12-14: satu model terpisah per `series_id`, dengan algoritma dapat dipilih berbeda per seri mengikuti OML-06. Pada saat itu, ketiga seri tetap dalam cakupan karena laporan Gerbang 1 berhenti pada V14 `not_evaluated`; keputusan/kriteria V14 dan kelulusan Gate diperbarui kemudian di T3.12. Semua keputusan T3.11 terdokumentasi; belum ada model dilatih atau metrik dihitung.
 
 ### T3.12 — **[GERBANG 1]** Validasi kualitas data
-- [ ] **T3.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.8, T3.9, T3.10, T3.11 | **Paralel:** Tidak
+- [x] **T3.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.8, T3.9, T3.10, T3.11 | **Paralel:** Tidak
 - **Tujuan:** Gerbang kualitas sebelum fitur dan model. `PASS` wajib **per komoditas/seri** sebelum pemodelan memakai data riil; persetujuan OML-08 tidak menggantikannya.
 - **Langkah:** Periksa checklist Gerbang 1 (data-spec §13); jalankan `train prepare` ulang dari raw; konfirmasi `gate_status = PASS` per seri yang dilanjutkan.
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
 - **Output:** Keputusan Gerbang 1.
 - **DoD:**
-  - [ ] `train prepare` berjalan ulang tanpa galat dan hasil identik
-  - [ ] V01–V18 tanpa BLOCK; `quality_report` `PASS` untuk setiap seri yang dilanjutkan
-  - [ ] Kriteria §8.4 terpenuhi per seri; seri gagal dilaporkan dan ruang lingkup direvisi
+  - [x] `train prepare` berjalan ulang tanpa galat dan hasil identik
+  - [x] V01–V18 tanpa BLOCK; `quality_report` `PASS` untuk setiap seri yang dilanjutkan
+  - [x] Kriteria §8.4 terpenuhi per seri; seluruh tiga seri dipertahankan dalam cakupan
+- **Kriteria V14 yang ditetapkan (2026-12-14):** median 90 hari kalender sebelum/sesudah; kandidat bila perubahan absolut ≥15%; tiap jendela butuh ≥77 observasi `observed` asli positif (diturunkan dari batas missing 15%). Median dapat memakai harga positif `observed` dan `imputed_ffill`, tetapi imputasi tidak dihitung sebagai observasi asli. Kandidat berstatus WARN dan perlu adjudikasi manual; kekurangan jendela/observasi menjadi `not_evaluated` dan tetap fail-closed. Ambang perubahan berasal dari analisis 90-hari EDA T3.10, bukan tuning terhadap hasil model.
+- **Catatan implementasi/verifikasi (2026-12-14):** `train prepare` berhasil dijalankan ulang dari raw dan menghasilkan output deterministik. Ketiga report memiliki `gate_status=PASS` dan tidak ada BLOCK; beras medium serta telur ayam ras mendapat V14 PASS/WARN tanpa kandidat, cabai merah keriting mendapat V14 WARN/WARN dengan rentang kandidat yang telah ditinjau pada EDA T3.10 sebagai siklus harga/pasokan, bukan patahan pelaporan/definisi. V18 tetap `not_evaluated/WARN` sebab comparator otomatis tidak tersedia; cross-check deskriptif PIHPS yang terpisah telah dilakukan dan bukan ground truth. Raw manifest tetap PASS (7 berkas). Tidak ada model dilatih atau metrik model dihitung.
 
 ---
 
@@ -1305,3 +1307,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.9 | 2026-12-13 | Penyelesaian T3.9: tambah CSV fixture kecil dengan bulan Indonesia, bukti batas imputasi OD-06 dan guard anti-leakage T16 untuk preprocessing; 435 tes fokus dan 674 tes regresi lulus; raw manifest PASS |
 | 0.2.10 | 2026-12-14 | T3.11: rekam persetujuan OD-05 7/30 hari dan aktifkan evaluasi V16 serta cakupan inference yang sama |
 | 0.2.11 | 2026-12-14 | Tuntaskan T3.11 setelah persetujuan OD-08: satu model per `series_id`; selaraskan keputusan, spesifikasi ML, gambaran proyek, dan DoD |
+| 0.2.12 | 2026-12-14 | Verifikasi awal T3.12 terhadap raw saat itu: report deterministik tetapi semua seri FAIL karena V14 `not_evaluated`; menunggu persetujuan kriteria tanpa mengubah scope |
+| 0.2.13 | 2026-12-14 | Tetapkan dan implementasikan kriteria V14 dari bukti EDA dan batas missing yang ada; tinjauan manual menjelaskan kandidat cabai sebagai siklus pasar; `train prepare` meluluskan Gerbang 1 untuk ketiga seri. T3.12 DoD dipenuhi; tidak ada training |

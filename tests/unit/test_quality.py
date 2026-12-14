@@ -184,6 +184,66 @@ def test_v16_does_not_pass_without_original_observation_or_valid_retrieval_timez
     assert "reason" in check.details
 
 
+def v14_frame(before_price=100.0, after_price=115.0, observed_per_window=90):
+    df = frame(180)
+    df["price_idr"] = [before_price] * 90 + [after_price] * 90
+    for start in (0, 90):
+        for position in range(start + observed_per_window, start + 90):
+            df.loc[position, "obs_status"] = "imputed_ffill"
+            df.loc[position, "is_imputed"] = True
+    return df
+
+
+@pytest.mark.parametrize("after_price,status",[(114.99,"pass"),(115.0,"warn")])
+def test_v14_90_day_median_change_threshold_boundary(after_price,status):
+    df = v14_frame(after_price=after_price)
+    result = run_checks(df, load_config()).series_reports[0]
+    check = result.checks[13]
+
+    assert (check.status, check.severity) == (status, "WARN")
+    assert check.details["window_days_each_side"] == 90
+    assert check.details["minimum_valid_observations_per_window"] == 77
+    assert check.details["change_threshold_pct"] == 15
+    assert check.details["evaluated_windows"] == 1
+    assert check.details["candidate_window_count"] == (1 if status == "warn" else 0)
+    assert result.breakpoints == ([{"classification": "candidate", "start_date": "2024-03-31", "end_date": "2024-03-31",
+                                    "candidate_days": 1, "max_abs_shift_pct": 15.0}]
+                                  if status == "warn" else [])
+
+
+@pytest.mark.parametrize("observed_per_window",[76,77])
+def test_v14_minimum_counts_original_observations_not_imputed_rows(observed_per_window):
+    df = v14_frame(observed_per_window=observed_per_window)
+    check = run_checks(df, load_config()).series_reports[0].checks[13]
+
+    if observed_per_window == 76:
+        assert check.status == "not_evaluated"
+        assert check.details["minimum_valid_observations_per_window"] == 77
+        assert check.details["insufficient_windows"] == 1
+    else:
+        assert check.status == "warn"
+        assert check.details["evaluated_windows"] == 1
+
+
+def test_v14_warning_is_deterministic_and_read_only():
+    df = v14_frame()
+    before = df.copy(deep=True)
+    first = run_checks(df, load_config()).series_reports[0].checks[13]
+    second = run_checks(df, load_config()).series_reports[0].checks[13]
+
+    assert first == second and first.status == "warn"
+    assert first.details["candidate_periods"] == [{"classification": "candidate", "start_date": "2024-03-31", "end_date": "2024-03-31",
+                                                   "candidate_days": 1, "max_abs_shift_pct": 15.0}]
+    assert df.equals(before)
+
+
+def test_v14_not_evaluated_for_short_date_range():
+    check = run_checks(frame(179), load_config()).series_reports[0].checks[13]
+    assert check.status == "not_evaluated"
+    assert check.details["calendar_days"] == 179
+    assert check.details["window_days"] == 90
+
+
 def test_v02_type_and_nullability_errors_reported():
     df=frame(2);df["is_imputed"]="false";df.loc[1,"region_id"]=None
     c=checks(df)[1]
