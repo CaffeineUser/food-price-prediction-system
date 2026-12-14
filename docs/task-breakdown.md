@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.26 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.27 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -416,13 +416,16 @@ JALUR PARALEL:
 - **Keputusan teknis:** klasifikasi mengikuti ml-spec ?9.2 pada MAE_macro; skill tiap horizon tetap dikembalikan untuk pelaporan. CI bootstrap tidak dihitung di task ini (T6.2); bila batas CI atas diberikan, kategori lebih baik mensyaratkan nilainya < 0.
 
 ### T2.11 — Tes metrik dan anti-shuffle (T10, T11, T16)
-- [ ] **T2.11** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T2.10, T2.4 | **Paralel:** Tidak
+- [x] **T2.11** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T2.10, T2.4 | **Paralel:** Tidak
 - **Tujuan:** Alat ukur terbukti benar.
 - **Langkah:** T10 (hitungan manual contoh kecil, kasus `y ≤ eps`, metrik di Rupiah untuk `diff_lag1`); T11 (pelatihan RF dengan seed sama → prediksi identik); T16 (pemindai kode: tidak ada `shuffle=True`, `train_test_split` acak, `KFold` acak, `oob_score`, `n_iter_no_change` pada jalur evaluasi).
 - **Target:** `tests/unit/test_metrics.py`, `tests/unit/test_no_shuffle.py`
 - **Output:** T10, T11, T16 lulus.
 - **DoD:**
-  - [ ] T10, T11, T16 lulus
+  - [x] T10, T11, T16 lulus
+- **Implementasi:** `tests/unit/test_metrics.py` membandingkan metrik dengan hitungan manual, menguji batas `y <= eps`, dan memastikan `diff_lag1` sudah direkonstruksi ke Rupiah sebelum metrik. `tests/unit/test_estimator_reproducibility.py` melatih dua Random Forest dengan seed konfigurasi yang sama dan membandingkan prediksi. `tests/unit/test_no_shuffle.py` memindai AST modul train/splits/estimators/evaluate untuk splitter acak, `shuffle=True`, `oob_score`, dan `n_iter_no_change`.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_metrics.py tests/unit/test_no_shuffle.py tests/unit/test_estimator_reproducibility.py tests/unit/test_evaluate_metrics_t210.py -v -p no:cacheprovider --basetemp=.pytest-t211-focused` - 9 passed.
+- **Keputusan teknis:** pemindai memeriksa AST pada jalur training/evaluasi, bukan pencarian teks, agar string dan komentar tidak menjadi false positive. Model Random Forest menggunakan seed dari `Config`, tanpa seed literal di tes.
 
 ## E2.4 — Tes arsitektur dan gerbang
 
@@ -1348,3 +1351,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.24 | 2026-12-14 | Clear T2.8 setelah dua tes T09 membuktikan urutan split, cakupan target origin, jumlah origin per blok, dan penolakan seri pendek |
 | 0.2.25 | 2026-12-14 | Implementasikan rolling-origin evaluation dengan pemotongan riwayat, filtering target imputasi per pasangan, dan pencatatan jumlah origin; tiga tes evaluator lulus |
 | 0.2.26 | 2026-12-14 | Tambahkan metrik per horizon, macro dan pooled, pelaporan MAPE terbuang, skill vs naive dan klasifikasi dengan ambang Config; delapan tes metrik/evaluator lulus |
+| 0.2.27 | 2026-12-14 | Clear T2.11 setelah tes T10 hitungan manual, T11 reproduksibilitas RF, dan T16 pemindai AST anti-shuffle lulus |
