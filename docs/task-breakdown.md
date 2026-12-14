@@ -639,14 +639,16 @@ JALUR PARALEL:
   - [x] Entri `DECISIONS.md` mendahului pelatihan pertama
 
 ### T4.3 — `train check` dan T09 data nyata
-- [ ] **T4.3** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.2 | **Paralel:** Tidak
+- [x] **T4.3** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.2 | **Paralel:** Tidak
 - **Tujuan:** Menegakkan Gerbang 3 di CLI dan memverifikasi split nyata.
 - **Langkah:** Implementasi sub-perintah `check` (menjalankan `pytest -m leakage`); jalankan T09 pada data nyata; buat `select` menolak berjalan bila `check` belum lulus atau entri split di `DECISIONS.md` tidak ada.
 - **Target:** `src/train.py`, `tests/unit/test_splits.py`
 - **Output:** `train check` dan T09 nyata lulus.
 - **DoD:**
-  - [ ] T09 nyata: latih < validasi < uji, tanpa tumpang tindih target
-  - [ ] Seluruh tes `leakage` lulus ulang pada kode saat ini
+  - [x] T09 nyata: latih < validasi < uji, tanpa tumpang tindih target
+  - [x] Seluruh tes `leakage` lulus ulang pada kode saat ini
+- **Implementasi:** `train check` menjalankan `pytest -m leakage` pada interpreter aktif, memverifikasi ulang target Lapisan 2 terhadap `SplitPlan` tiap seri, lalu mencatat status Gerbang 3 di `reports/runs/gate3_check.json`. Status terikat pada fingerprint kode/tes dan `config_hash`; perubahan kode atau konfigurasi membuatnya kedaluwarsa. `train select` memeriksa status tersebut dan entri T4.2 di `DECISIONS.md`, lalu menolak bila prasyarat belum terpenuhi. Saat prasyarat terpenuhi, perintah menyatakan seleksi belum tersedia sampai kerangka T5.2 dibuat.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_train_check.py tests/unit/test_train_split.py tests/unit/test_splits.py -q -p no:cacheprovider --basetemp=.pytest-t43-focused` — **11 passed**. `.venv` `python -m src.train check` menjalankan tes leakage terkini: **21 passed, 750 deselected**, dan T09 nyata lulus untuk tiga seri tanpa target tumpang tindih (latih/validasi/uji = 712/157/157; origin validasi/uji = 151/151 per seri). `python -m src.train select` memverifikasi Gerbang 2/3 lalu berhenti dengan exit code 1 karena implementasi seleksi adalah T5.2. Tidak ada training.
 
 ### T4.4 — **[GERBANG 2]** Validasi split
 - [ ] **T4.4** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T4.3 | **Paralel:** Tidak
@@ -1364,3 +1366,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.30 | 2026-12-14 | Clear T2.13: 17 tes leakage dan 738 tes unit lulus; verifikasi OA-01/KK-03 dan rentang `train_price_min/max`; ukur baseline 151 origin sintetis untuk estimasi runtime P5; T09 nyata menunggu P4 dan T12/T13 menunggu artefak P6 |
 | 0.2.31 | 2026-12-14 | Clear T4.1: tambah stage CLI `train features`, keluaran Lapisan 2 per seri dari builder fitur bersama; simpan hanya target observed, log alasan/jumlah baris dibuang, dan flag imputasi untuk sensitivitas; 13 tes terkait lulus; hasil nyata lokal 1.026 baris tanpa NaN per seri |
 | 0.2.32 | 2026-12-14 | Clear T4.2: tambah CLI `train split` dan SplitPlan JSON per seri; verifikasi 712 label latih aktual, blok 731/157/157, 151 origin validasi/uji, serta config_hash; perbarui T20/T18 dan catat keputusan sebelum training. Lima tes split dan regression penuh 765 tes lulus |
+| 0.2.33 | 2026-12-14 | Clear T4.3: jalankan Gerbang 3 lewat CLI, verifikasi T09 pada target Lapisan 2 nyata, dan cegah `select` saat bukti Gate 2/3 hilang atau kedaluwarsa; 21 tes leakage dan 11 tes terarah lulus |

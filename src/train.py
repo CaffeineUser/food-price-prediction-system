@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ import pandas as pd
 
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
-from src.errors import DataValidationError, GateFailedError, OfflineError
+from src.errors import DataValidationError, GateFailedError, LeakageTestFailedError, OfflineError
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
     add_gap_length_and_segments,
@@ -451,6 +453,160 @@ def stage_split(context: RunContext) -> dict[str, dict[str, Any]]:
     return results
 
 
+def verify_t09_real(context: RunContext) -> dict[str, dict[str, int | str]]:
+    """Check chronological, disjoint target dates in the persisted real-data Layer 2 splits."""
+    failures: list[str] = []
+    summary: dict[str, dict[str, int | str]] = {}
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    if not plan_paths:
+        raise GateFailedError("T09 data nyata gagal: SplitPlan tersimpan tidak ditemukan.", code="E-GATE")
+    for plan_path in plan_paths:
+        try:
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            series_id = str(plan["series_id"])
+            feature_path = context.processed_dir / f"features_{series_id}.csv"
+            features = pd.read_csv(feature_path, dtype={"date": "string"}, encoding="utf-8")
+            dates = pd.to_datetime(features["date"], format="%Y-%m-%d", errors="coerce")
+            if dates.isna().any() or dates.duplicated().any():
+                raise ValueError("tanggal fitur harus valid dan unik")
+            if plan.get("config_hash") != context.config.hash():
+                raise ValueError("config_hash SplitPlan tidak cocok dengan konfigurasi efektif")
+            train_end = pd.Timestamp(plan["train"]["end"])
+            val_end = pd.Timestamp(plan["validation"]["end"])
+            test_end = pd.Timestamp(plan["test"]["end"])
+            train_start = pd.Timestamp(plan["train"]["start"])
+            if dates.lt(train_start).any() or dates.gt(test_end).any():
+                raise ValueError("tanggal target berada di luar cakupan SplitPlan")
+            train_targets = set(dates[dates <= train_end])
+            validation_targets = set(dates[(dates > train_end) & (dates <= val_end)])
+            test_targets = set(dates[(dates > val_end) & (dates <= test_end)])
+            assigned_count = len(train_targets) + len(validation_targets) + len(test_targets)
+            if assigned_count != len(dates):
+                raise ValueError("ada target di luar rentang train/validation/test")
+            if not train_targets or not validation_targets or not test_targets:
+                raise ValueError("salah satu blok tidak memiliki target aktual")
+            if (max(train_targets) >= min(validation_targets)
+                    or max(validation_targets) >= min(test_targets)):
+                raise ValueError("tanggal target tidak berurutan train < validation < test")
+            if (train_targets & validation_targets or train_targets & test_targets
+                    or validation_targets & test_targets):
+                raise ValueError("target antarblok bertumpang tindih")
+            row_counts = (len(train_targets), len(validation_targets), len(test_targets))
+            expected_counts = (int(plan["train"]["eligible_rows"]),
+                               int(plan["validation"]["eligible_rows"]), int(plan["test"]["eligible_rows"]))
+            if row_counts != expected_counts:
+                raise ValueError(f"jumlah target aktual {row_counts} berbeda dari SplitPlan {expected_counts}")
+            summary[series_id] = {
+                "train_targets": row_counts[0], "validation_targets": row_counts[1],
+                "test_targets": row_counts[2], "validation_origins": int(plan["validation"]["origins"]),
+                "test_origins": int(plan["test"]["origins"]),
+            }
+        except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError,
+                pd.errors.ParserError) as exc:
+            failures.append(f"{plan_path.name}: {exc}")
+    if failures:
+        raise GateFailedError("T09 data nyata gagal: split kronologis tidak konsisten.", code="E-GATE",
+                              log_detail="; ".join(failures))
+    return summary
+
+
+def _source_fingerprint(project_root: Path) -> str:
+    """Fingerprint the Python source/tests and pytest configuration used by Gate 3."""
+    digest = hashlib.sha256()
+    paths = [*project_root.joinpath("src").rglob("*.py"), *project_root.joinpath("tests").rglob("*.py")]
+    pytest_config = project_root / "pytest.ini"
+    if pytest_config.is_file():
+        paths.append(pytest_config)
+    for path in sorted(paths, key=lambda item: item.relative_to(project_root).as_posix()):
+        digest.update(path.relative_to(project_root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _split_decision_is_current(context: RunContext) -> bool:
+    decision_path = context.project_root / "data" / "DECISIONS.md"
+    try:
+        content = decision_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    marker = "### T4.2 - Verifikasi split Gerbang 2"
+    if marker not in content:
+        return False
+    entry = content[content.index(marker) + len(marker):]
+    following = entry.find("\n### ")
+    if following >= 0:
+        entry = entry[:following]
+    return f"config_hash={context.config.hash()}" in entry
+
+
+def require_select_prerequisites(context: RunContext) -> dict[str, Any]:
+    """Reject model selection unless current Gate 3 and Gate 2 evidence exists."""
+    if not _split_decision_is_current(context):
+        raise GateFailedError("Seleksi ditolak: entri split T4.2 untuk konfigurasi saat ini tidak ditemukan.",
+                              code="E-GATE", log_detail="DECISIONS.md split entry missing or config_hash stale")
+    status_path = context.run_logs_dir / "gate3_check.json"
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise LeakageTestFailedError("Seleksi ditolak: Gerbang 3 belum lulus; jalankan train check.",
+                                     code="E-LEAKAGE", log_detail=str(exc)) from exc
+    if (status.get("status") != "passed" or status.get("config_hash") != context.config.hash()
+            or status.get("source_fingerprint") != _source_fingerprint(context.project_root)):
+        raise LeakageTestFailedError("Seleksi ditolak: hasil Gerbang 3 tidak lulus atau sudah kedaluwarsa; jalankan train check.",
+                                     code="E-LEAKAGE", log_detail="Gate 3 status/config/source fingerprint mismatch")
+    return status
+
+
+def stage_check(context: RunContext) -> dict[str, Any]:
+    """Run the leakage suite, verify real-data T09, and persist current Gate 3 status."""
+    logger, cfg = context.logger, context.config
+    status_path = context.run_logs_dir / "gate3_check.json"
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    fingerprint = _source_fingerprint(context.project_root)
+    pytest_temp = context.run_logs_dir / f"pytest-{context.run_id}"
+    command = [sys.executable, "-m", "pytest", "-m", "leakage", "-p", "no:cacheprovider",
+               f"--basetemp={pytest_temp}"]
+    logger.info("run_id=%s stage=check config_hash=%s source_fingerprint=%s", context.run_id,
+                cfg.hash(), fingerprint)
+    pytest_result: subprocess.CompletedProcess | None = None
+    pytest_error = ""
+    t09_summary: dict[str, dict[str, int | str]] = {}
+    t09_error = ""
+    try:
+        pytest_result = subprocess.run(command, cwd=context.project_root, check=False)
+    except OSError as exc:
+        pytest_error = str(exc)
+    try:
+        t09_summary = verify_t09_real(context)
+    except GateFailedError as exc:
+        t09_error = exc.log_detail or exc.user_message
+    passed = pytest_result is not None and pytest_result.returncode == 0 and not t09_error
+    status: dict[str, Any] = {
+        "status": "passed" if passed else "failed", "checked_at": checked_at,
+        "run_id": context.run_id, "config_hash": cfg.hash(), "source_fingerprint": fingerprint,
+        "command": command,
+        "pytest_returncode": pytest_result.returncode if pytest_result is not None else None,
+        "pytest_error": pytest_error, "real_t09": t09_summary, "real_t09_error": t09_error,
+    }
+    _write_json_atomic(status, status_path)
+    if pytest_result is not None and pytest_result.returncode != 0:
+        logger.error("Gate 3 leakage tests failed returncode=%s", pytest_result.returncode)
+        raise LeakageTestFailedError("Gerbang 3 gagal: tes leakage tidak lulus.", code="E-LEAKAGE",
+                                     log_detail=f"pytest returncode={pytest_result.returncode}")
+    if pytest_error:
+        logger.error("Gate 3 pytest invocation failed: %s", pytest_error)
+        raise LeakageTestFailedError("Gerbang 3 gagal: tes leakage tidak dapat dijalankan.", code="E-LEAKAGE",
+                                     log_detail=pytest_error)
+    if t09_error:
+        logger.error("T09 real-data verification failed: %s", t09_error)
+        raise GateFailedError("T09 data nyata gagal; Gerbang 3 tidak ditandai lulus.", code="E-GATE",
+                              log_detail=t09_error)
+    logger.info("Gate 3 passed; real T09 summary=%s status_file=%s", t09_summary, status_path)
+    return status
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -625,6 +781,8 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("prepare", help="validate raw data and prepare Layer 1")
     commands.add_parser("features", help="build Layer 2 features from prepared Layer 1")
     commands.add_parser("split", help="verify and persist the locked chronological split")
+    commands.add_parser("check", help="run the leakage suite and verify real-data T09")
+    commands.add_parser("select", help="check Gate 2 and Gate 3 prerequisites for model selection")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -638,6 +796,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "split":
             stage_split(context)
             return 0
+        if args.command == "check":
+            stage_check(context)
+            return 0
+        if args.command == "select":
+            require_select_prerequisites(context)
+            print("Gerbang 2 dan 3 terpenuhi, tetapi seleksi model akan diimplementasikan pada T5.2.",
+                  file=sys.stderr)
+            return 1
         return 0
     except OfflineError as exc:
         if context is not None:
