@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.14 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.15 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis dan T2.2 feature engineering selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -285,7 +285,7 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** `pytest tests/unit/test_synthetic_fixtures.py -v -p no:cacheprovider --basetemp=.pytest-t21-fixtures` — 7 passed. Tes membuktikan output deterministik untuk seed konfigurasi, posisi NaN yang tepat, dan prediksi dummy.
 
 ### T2.2 — `feature_engineering.py`
-- [ ] **T2.2** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T2.1 | **Paralel:** Tidak
+- [x] **T2.2** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T2.1 | **Paralel:** Tidak
 - **Tujuan:** Satu-satunya pembentuk fitur (AP-01, FR-FEA-005).
 - **Langkah:**
   1. `FEATURE_NAMES` (9 fitur, urutan tetap), `MAX_LOOKBACK = 30`.
@@ -294,8 +294,10 @@ JALUR PARALEL:
 - **Target:** `src/feature_engineering.py`
 - **Output:** Fungsi fitur tunggal untuk pelatihan, evaluasi, dan inferensi.
 - **DoD:**
-  - [ ] Tidak ada I/O berkas, tidak mengimpor `joblib`/`gradio`/`matplotlib` (DR-03)
-  - [ ] Jumlah baris dibuang dilaporkan, tidak diisi (AC-F03.4, AC-F03.5)
+  - [x] Tidak ada I/O berkas, tidak mengimpor `joblib`/`gradio`/`matplotlib` (DR-03)
+  - [x] Jumlah baris dibuang dilaporkan, tidak diisi (AC-F03.4, AC-F03.5)
+- **Implementasi:** `build_feature_frame()` menghasilkan sembilan fitur berurutan pada setiap tanggal; `make_supervised()` menghasilkan kolom fitur dan `target`, serta mengembalikan jumlah baris yang dibuang sebagai tuple `(frame, dropped_rows)`. Rolling memakai `shift(1)` terlebih dahulu, jendela penuh, dan `ddof=1`; mode `diff_lag1` menggunakan `y(t) - lag_1(t)`. Modul tidak melakukan I/O dan hanya mengimpor pandas.
+- **Verifikasi (2026-12-14):** `pytest tests/unit/test_feature_engineering.py -v -p no:cacheprovider --basetemp=.pytest-t22-features-final` — 10 passed tanpa warning; regression penuh `pytest -p no:cacheprovider --basetemp=.pytest-t22-full` — 706 passed tanpa warning. Tes fitur mencakup urutan katalog, nilai terkontrol, kedua mode target, gap/NaN, indeks yang melanggar kontrak, dan mode target yang tidak dikenal.
 
 ### T2.3 — Tes fitur (T01, T02)
 - [ ] **T2.3** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T2.2 | **Paralel:** Ya (dengan T2.4)
@@ -1312,3 +1314,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.12 | 2026-12-14 | Verifikasi awal T3.12 terhadap raw saat itu: report deterministik tetapi semua seri FAIL karena V14 `not_evaluated`; menunggu persetujuan kriteria tanpa mengubah scope |
 | 0.2.13 | 2026-12-14 | Tetapkan dan implementasikan kriteria V14 dari bukti EDA dan batas missing yang ada; tinjauan manual menjelaskan kandidat cabai sebagai siklus pasar; `train prepare` meluluskan Gerbang 1 untuk ketiga seri. T3.12 DoD dipenuhi; tidak ada training |
 | 0.2.14 | 2026-12-14 | Selesaikan T2.1 dengan fixture reusable untuk tren, random walk seeded dari konfigurasi, gap NaN terkontrol, dan tiga dummy predictor; tambah dokumentasi serta tujuh tes unit. Tidak mengubah produksi atau dependensi |
+| 0.2.15 | 2026-12-14 | Selesaikan T2.2 dengan satu modul feature engineering kausal, katalog sembilan fitur dan make_supervised untuk mode level/diff_lag1; jumlah baris tak layak dilaporkan. Tambah sepuluh tes unit; tidak ada I/O atau dependensi baru |
