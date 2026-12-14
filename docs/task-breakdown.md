@@ -671,13 +671,14 @@ JALUR PARALEL:
 ## E5.1 — Baseline dan model awal
 
 ### T5.1 — Evaluasi baseline dan uji kewarasan alat ukur
-- [ ] **T5.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T4.4, T2.10 | **Paralel:** Tidak
+- [x] **T5.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T4.4, T2.10 | **Paralel:** Tidak
 - **Tujuan:** Memastikan alat ukur benar sebelum model dievaluasi (S-4).
 - **Langkah:** Evaluasi naive dan seasonal naive (opsional, ml-spec §5.1) pada origin validasi; periksa: tujuh nilai konstan, `MAE_h` tumbuh wajar terhadap `h`, `n_h` sesuai perkiraan; simpan tabel baseline validasi.
 - **Target:** `src/train.py` (stage_select), `reports/`
 - **Output:** Tabel baseline validasi.
 - **DoD:**
-  - [ ] Hasil naive sesuai harapan (konstan = `y(T)`); anomali ditelusuri sebelum lanjut
+  - [x] Hasil naive sesuai harapan (konstan = `y(T)`); anomali ditelusuri sebelum lanjut
+- **Hasil T5.1 (2026-12-14):** `train select` mengevaluasi naive dan seasonal naive melalui jalur rolling-origin rekursif bersama pada validasi saja, lalu menyimpan tabel dan ringkasan sanity lokal di `reports/` (diabaikan Git). Ketiga seri memperoleh `n_h=151` untuk setiap H1–H7. Prediksi naive konstan sama dengan `y(T)` pada semua 1.057 pasangan per seri; MAE per horizon cocok dengan hitung manual. MAE naive H1→H7 meningkat pada semua seri; rasio validasi beras 1,286, cabai 3,784, telur 1,605. Variasi beras H5 di bawah H4 sebesar Rp1,086 (rata-rata): penelusuran per origin menunjukkan 74 origin galat absolutnya menurun dan 75 meningkat, selisih total hanya -Rp164; tidak menunjukkan kerusakan hitung. Rasio beras validasi lebih rendah daripada tolok ukur EDA seluruh deret (~1,6×) karena periode dan populasi pengukuran berbeda; nilai EDA bukan ambang. Tidak memakai target uji.
 
 ### T5.2 — Kerangka `stage_select` dan penegakan prasyarat
 - [ ] **T5.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T4.3 | **Paralel:** Ya (dengan T5.1)
@@ -1371,3 +1372,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.33 | 2026-12-14 | Clear T4.3: jalankan Gerbang 3 lewat CLI, verifikasi T09 pada target Lapisan 2 nyata, dan cegah `select` saat bukti Gate 2/3 hilang atau kedaluwarsa; 21 tes leakage dan 11 tes terarah lulus |
 | 0.2.34 | 2026-12-14 | Tinjau bukti Gerbang 2 untuk tiga seri; margin minimum latih/validasi/uji terukur dan OD-07 mendahului `select`; rekomendasi lanjut P5 dicatat menunggu persetujuan pemilik proyek |
 | 0.2.35 | 2026-12-14 | Clear T4.4 setelah pemilik proyek menyetujui hasil Gerbang 2 dan mengizinkan P5 dimulai; tidak ada perubahan split atau training pada task ini |
+| 0.2.36 | 2026-12-14 | Clear T5.1: implementasikan evaluasi baseline validasi lewat forecasting rekursif bersama; verifikasi prediksi naive = y(T), MAE manual, n_h=151, dan telusuri variasi H4–H5 beras; tabel/diagnostik laporan lokal diabaikan Git |
