@@ -236,7 +236,7 @@ Kolom **Dilarang** sama pentingnya dengan **Tanggung jawab**: itulah yang menjag
 | Modul | Tanggung jawab | API publik utama | Dilarang |
 |---|---|---|---|
 | `feature_engineering.py` | **Satu-satunya** pembentuk fitur: `FEATURE_NAMES`, `build_feature_frame(price)`, `make_supervised(price, target_mode)` (menggabungkan fitur dan target, membuang baris tak layak sambil menghitung jumlahnya) | `build_feature_frame`, `make_supervised`, `FEATURE_NAMES`, `MAX_LOOKBACK` | Membaca berkas; mengetahui model/algoritma; melakukan penskalaan; menghitung statistik global |
-| `forecasting.py` | **Satu-satunya** implementasi prediksi rekursif 7 hari; validasi kecukupan riwayat (ml-spec §6.3); pagar keluaran (§6.4); pengembalian `target_mode` ke Rupiah | `recursive_forecast(history, spec, horizon=7) -> ForecastResult` | Memuat artefak; membaca berkas; mengetahui "hari ini" (staleness bukan urusan fungsi ini); mengubah `history` asli; mengakses harga setelah `T` |
+| `forecasting.py` | **Satu-satunya** implementasi prediksi rekursif 7 hari; validasi kecukupan riwayat (ml-spec §6.3); pagar keluaran (§6.4); pengembalian `target_mode` ke Rupiah | `recursive_forecast(history, spec, horizon=7, *, cfg) -> ForecastResult` | Memuat artefak/konfigurasi dari berkas; mengetahui "hari ini" (staleness bukan urusan fungsi ini); mengubah `history` asli; mengakses harga setelah `T` |
 | `estimators.py` | Pabrik estimator per algoritma dari konfigurasi; `Pipeline` Linear Regression (one-hot + scaler); `NaiveEstimator` dan `SeasonalNaive7Estimator` dengan antarmuka `predict(X)` yang sama | `make_estimator(name, params, seed)`, `NaiveEstimator`, `SeasonalNaive7Estimator` | Membaca data; menghitung metrik; early stopping/OOB (ml-spec K8) |
 | `splits.py` | Menghitung ukuran blok (ml-spec §7.2), tanggal batas, daftar origin validasi/uji, lipatan expanding-window; memverifikasi Gerbang 2 | `make_split(index, cfg) -> SplitPlan`, `origins(plan, block)`, `expanding_folds(...)` | Mengacak; membaca target model; memakai metrik |
 | `quality.py` | Pemeriksaan V01–V18, diagnosis pola celah (data-spec §7.1), pembuatan `quality_report`, penentuan `gate_status` | `run_checks(df, cfg) -> QualityReport`, `gate_status(report)` | Mengubah data (hanya melaporkan; perbaikan ada di `preprocessing`) |
@@ -324,8 +324,10 @@ class ForecastSpec:
     train_price_min: float | None  # min harga AKTUAL (Rp/unit) pada label latih yang diamati, apa pun target_mode
     train_price_max: float | None  # max harga AKTUAL (Rp/unit) pada label latih yang diamati, apa pun target_mode
 
-def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7) -> ForecastResult: ...
+def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7, *, cfg: Config) -> ForecastResult: ...
 ```
+
+Pemanggil menginjeksi `Config` efektif. Dengan demikian forecasting tetap tanpa I/O konfigurasi, dan evaluasi serta aplikasi dapat memakai kebijakan konfigurasi yang sama.
 
 `ModelBundle.to_spec()` menghasilkan `ForecastSpec` (memetakan `metadata["train_price_min"]` dan `metadata["train_price_max"]`). Ini hanya penyempitan tipe argumen; perilaku tetap sesuai ml-spec §6. Perubahan tanda tangan ini dicatat sebagai OA-01 (**disetujui**; diterapkan di ml-spec v0.2/v0.2.1 §6.2; status di Bagian 14 dan `data/DECISIONS.md`).
 
@@ -454,7 +456,7 @@ Pengguna        app.py             service.py        registry  history  artifact
 | 6 | Cek kecocokan artefak–pilihan–data: `metadata.series_id` = pilihan; `unit` sama dengan riwayat; `feature_names` = `FEATURE_NAMES` kode saat ini; `T` ≥ `metadata.data_end` | `service` | `ArtifactMismatchError` (E-ART-004/005) | AC-F13.5, FR-ART-005 |
 | 7 | Cek kecukupan riwayat (≥ 30 hari, `y(T−29…T)` tanpa `NaN`) | `forecasting` (dipanggil `service`) | `InsufficientHistoryError` (E-DATA-002), `FeatureUnavailableError` (E-DATA-004) | AC-F07.6, AC-F13.2, AC-F13.4 |
 | 8 | Cek staleness: `today (Asia/Jakarta) − T` | `service` (bukan `forecasting`) | `StaleDataError` bila > `max_staleness_days_block` (30); `Warning W-STALE` bila > `…_warn` (7) | AC-F13.3, data-spec §10 |
-| 9 | `recursive_forecast(history.loc[:T], spec)` | `forecasting` | `FeatureUnavailableError`, `ForecastGuardError` | ml-spec §6 |
+| 9 | `recursive_forecast(history.loc[:T], spec, cfg=cfg)` | `forecasting` | `FeatureUnavailableError`, `ForecastGuardError` | ml-spec §6 |
 | 10 | Pagar keluaran: `ŷ ≤ 0` → tolak seluruh hasil; lonjakan harian > 50% → `W-JUMP`; harga hasil rekonstruksi di luar `[train_price_min, train_price_max]` → `W-OUT-OF-RANGE` | `forecasting` (flag) + `service` (keputusan) | `ForecastGuardError` (E-FOR-001) | FR-FOR-008, ml-spec §6.4 |
 | 11 | Tambahkan peringatan dari metadata: `beats_naive = false` → `W-NOT-BEAT-NAIVE`; versi pustaka berbeda → `W-LIB-VERSION`; riwayat lebih baru dari data latih → `W-MODEL-OLDER-THAN-DATA` | `service` | — | OML-04, AC-F06.5, OD-09 |
 | 12 | Susun `PredictionResponse` (ringkasan, 7 estimasi, histori jendela grafik, info model dari metadata, metrik per horizon, peringatan) | `service` | — | FR-APP-005–013 |

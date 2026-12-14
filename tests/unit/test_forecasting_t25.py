@@ -3,12 +3,18 @@ import pandas as pd
 import pytest
 
 from src.errors import ForecastGuardError
+from src.config import load_config
 from src.feature_engineering import FEATURE_NAMES
-from src.forecasting import recursive_forecast
+from src.forecasting import recursive_forecast as _recursive_forecast
 from src.schemas import ForecastSpec
 
 
 pytestmark = pytest.mark.unit
+_CFG = load_config()
+
+
+def recursive_forecast(*args, **kwargs):
+    return _recursive_forecast(*args, cfg=_CFG, **kwargs)
 
 
 class ConstantDelta:

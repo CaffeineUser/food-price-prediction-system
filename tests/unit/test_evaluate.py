@@ -34,10 +34,10 @@ def test_evaluation_calls_shared_forecaster_with_history_cut_at_each_origin(monk
     observed_calls = []
     original = forecasting.recursive_forecast
 
-    def spy(history, spec, horizon=7):
+    def spy(history, spec, horizon=7, *, cfg):
         observed_calls.append(history.index[-1])
         assert history.index.max() <= requested[len(observed_calls) - 1]
-        return original(history, spec, horizon)
+        return original(history, spec, horizon, cfg=cfg)
 
     monkeypatch.setattr(forecasting, "recursive_forecast", spy)
     result = rolling_origin_eval(price, make_spec(), requested, cfg)

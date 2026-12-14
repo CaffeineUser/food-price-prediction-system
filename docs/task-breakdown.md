@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.28 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.29 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -431,13 +431,15 @@ JALUR PARALEL:
 ## E2.4 — Tes arsitektur dan gerbang
 
 ### T2.12 — Tes arsitektur dini (TA-01, TA-02)
-- [ ] **T2.12** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T2.5, T2.9 | **Paralel:** Ya (dengan T2.11)
+- [x] **T2.12** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T2.5, T2.9 | **Paralel:** Ya (dengan T2.11)
 - **Tujuan:** Menegakkan batas modul sejak awal (S-5).
 - **Langkah:** TA-01: pemindai `ast` untuk DR-01–DR-03, DR-05, DR-06 (modul online tidak mengimpor `train`, `evaluate`, `preprocessing`, `quality`, `data_loader`, `splits`, `estimators`; modul offline tidak mengimpor `gradio`/`app`/`service`/`presentation`; tak ada impor melingkar). TA-02: hanya satu definisi fungsi rekursif; spy memastikan `evaluate` memanggil `forecasting.recursive_forecast`.
 - **Target:** `tests/unit/test_import_boundaries.py`, `tests/unit/test_single_implementation.py` (penanda `architecture`)
 - **Output:** TA-01 dan TA-02 (kerangka; diperluas di P7).
 - **DoD:**
-  - [ ] TA-01 dan TA-02 lulus pada kode saat ini
+  - [x] TA-01 dan TA-02 lulus pada kode saat ini
+- **Implementasi:** `test_import_boundaries.py` memeriksa arah impor, dependensi terlarang, pemanggilan I/O di dua modul inti, notebook, dan siklus impor. `test_single_implementation.py` memastikan definisi rekursif hanya ada di `forecasting.py` serta evaluator memakai fungsi itu dengan history terpotong dan `Config` yang sama. `recursive_forecast` menerima `Config` melalui keyword-only injection supaya prediksi tidak membaca YAML; keputusan pemilik proyek tercatat di `data/DECISIONS.md`.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_import_boundaries.py tests/unit/test_single_implementation.py -v -p no:cacheprovider --basetemp=.pytest-t212-architecture-final` — 3 passed. Regression awal menemukan spy evaluator yang belum menerima `cfg`; setelah spy dan cakupan pemindai AST diselaraskan, `.venv` `python -m pytest -p no:cacheprovider --basetemp=.pytest-t212-final-regression` — **759 passed**.
 
 ### T2.13 — **[GERBANG 3]** Validasi inti murni
 - [ ] **T2.13** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T2.3, T2.6, T2.8, T2.11, T2.12 | **Paralel:** Tidak
@@ -1354,3 +1356,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.26 | 2026-12-14 | Tambahkan metrik per horizon, macro dan pooled, pelaporan MAPE terbuang, skill vs naive dan klasifikasi dengan ambang Config; delapan tes metrik/evaluator lulus |
 | 0.2.27 | 2026-12-14 | Clear T2.11 setelah tes T10 hitungan manual, T11 reproduksibilitas RF, dan T16 pemindai AST anti-shuffle lulus |
 | 0.2.28 | 2026-12-14 | Clear T2.4 setelah verifikasi T16 serta tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory |
+| 0.2.29 | 2026-12-14 | Tambah pemeriksaan batas arsitektur dan satu implementasi forecasting; inject `Config` untuk mencegah I/O YAML di fungsi inti sesuai keputusan pemilik proyek |
