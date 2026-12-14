@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-14
+- **T2.4 estimator DoD clearance:** lengkapi verifikasi formal parameter terlarang setelah T2.11/T16; tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory. Verifikasi: 12 tes estimator dan anti-shuffle lulus.
 - **T2.11 metric and anti-shuffle tests:** tambah hitungan manual T10 termasuk `diff_lag1`, uji reproduksibilitas RF dengan seed konfigurasi, dan pemindaian AST T16 untuk larangan split acak/OOB/early stopping. Verifikasi: 9 tes terarah lulus.
 - **T2.10 evaluation metrics:** tambahkan MAE/RMSE/MAPE/ME per horizon, macro dan pooled; laporkan pasangan MAPE yang dikecualikan; hitung skill versus naive dan klasifikasi dari ambang konfigurasi. Verifikasi: delapan tes metrik dan evaluator lulus, termasuk rekonstruksi diff_lag1 ke Rupiah.
 - **T2.9 rolling-origin evaluation:** tambahkan evaluator yang memanggil forecasting bersama dengan riwayat dipotong pada origin, membandingkan aktual di luar forecasting, menyaring target missing/imputed, serta mencatat jumlah origin dan pasangan yang dikecualikan. Verifikasi: 3 tes evaluator lulus.
