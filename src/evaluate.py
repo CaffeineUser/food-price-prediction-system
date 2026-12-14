@@ -9,6 +9,7 @@ from src.schemas import ForecastSpec
 
 
 EVALUATION_COLUMNS = ("origin", "h", "y", "y_hat", "target_status")
+METRIC_COLUMNS = ("h", "n", "n_mape", "mape_dropped", "MAE", "RMSE", "MAPE", "ME")
 
 
 def rolling_origin_eval(
@@ -84,3 +85,103 @@ def rolling_origin_eval(
     frame.attrs["pairs_excluded"] = excluded_pairs
     frame.attrs["exclude_imputed_targets"] = exclude_imputed_targets
     return frame
+
+
+def compute_metrics(evaluation: pd.DataFrame, cfg) -> pd.DataFrame:
+    """Compute price-scale metrics by horizon, macro horizon average, and pooled pairs."""
+    required = {"h", "y", "y_hat"}
+    missing = required.difference(evaluation.columns)
+    if missing:
+        raise ValueError(f"evaluation kehilangan kolom wajib: {sorted(missing)}")
+    horizon = int(cfg.ml["horizon"])
+    eps = float(cfg.ml["eval"]["mape_eps"])
+    data = evaluation.loc[:, ["h", "y", "y_hat"]].copy()
+    if data[["y", "y_hat"]].isna().any().any():
+        raise ValueError("evaluation tidak boleh memuat y atau y_hat kosong")
+    if not data["h"].isin(range(1, horizon + 1)).all():
+        raise ValueError("nilai h harus berada dalam horizon konfigurasi")
+    data["y"] = pd.to_numeric(data["y"], errors="raise").astype(float)
+    data["y_hat"] = pd.to_numeric(data["y_hat"], errors="raise").astype(float)
+    if not (data[["y", "y_hat"]].map(lambda value: pd.notna(value) and abs(value) != float("inf")).all().all()):
+        raise ValueError("y dan y_hat harus terhingga")
+
+    def summarize(group: pd.DataFrame, label) -> dict:
+        error = group["y_hat"] - group["y"]
+        mape_mask = group["y"] > eps
+        mape_values = (error[mape_mask].abs() / group.loc[mape_mask, "y"].abs()) * 100
+        return {
+            "h": label,
+            "n": len(group),
+            "n_mape": int(mape_mask.sum()),
+            "mape_dropped": int((~mape_mask).sum()),
+            "MAE": float(error.abs().mean()) if len(group) else float("nan"),
+            "RMSE": float((error.pow(2).mean()) ** 0.5) if len(group) else float("nan"),
+            "MAPE": float(mape_values.mean()) if len(mape_values) else float("nan"),
+            "ME": float(error.mean()) if len(group) else float("nan"),
+        }
+
+    rows = [summarize(data.loc[data["h"] == step], step) for step in range(1, horizon + 1)]
+    per_horizon = pd.DataFrame(rows, columns=METRIC_COLUMNS)
+    macro = {"h": "macro", "n": int(per_horizon["n"].sum()),
+             "n_mape": int(per_horizon["n_mape"].sum()),
+             "mape_dropped": int(per_horizon["mape_dropped"].sum())}
+    for metric in ("MAE", "RMSE", "MAPE", "ME"):
+        values = per_horizon[metric]
+        macro[metric] = float(values.mean()) if values.notna().all() else float("nan")
+    pooled = summarize(data, "pooled")
+    result = pd.concat([per_horizon, pd.DataFrame([macro, pooled])], ignore_index=True)
+    return result.loc[:, METRIC_COLUMNS]
+
+
+def classify_vs_naive(
+    metrics: pd.DataFrame,
+    naive_metrics: pd.DataFrame,
+    cfg,
+    *,
+    ci_upper_delta_mae: float | None = None,
+) -> dict:
+    """Compare model to naive by skill and classify using macro MAE thresholds."""
+    for label, frame in (("metrics", metrics), ("naive_metrics", naive_metrics)):
+        if not {"h", "MAE"}.issubset(frame.columns):
+            raise ValueError(f"{label} harus memuat kolom h dan MAE")
+        if frame["h"].duplicated().any():
+            raise ValueError(f"{label} hanya boleh memiliki satu baris per h")
+    model_by_h = metrics.set_index("h")["MAE"]
+    naive_by_h = naive_metrics.set_index("h")["MAE"]
+    if "macro" not in model_by_h.index or "macro" not in naive_by_h.index:
+        raise ValueError("metrics dan naive_metrics harus memuat baris h='macro'")
+    threshold_better = float(cfg.ml["selection"]["beats_naive_min_skill"])
+    threshold_worse = float(cfg.ml["selection"]["worse_than_naive_max_skill"])
+
+    skill_by_horizon = {}
+    for h, model_mae in model_by_h.items():
+        if h in ("macro", "pooled"):
+            continue
+        naive_mae = naive_by_h.get(h, float("nan"))
+        skill_by_horizon[int(h)] = (float(1 - model_mae / naive_mae)
+                                    if pd.notna(model_mae) and pd.notna(naive_mae) and naive_mae != 0
+                                    else None)
+
+    model_macro = model_by_h["macro"]
+    naive_macro = naive_by_h["macro"]
+    if pd.isna(model_macro) or pd.isna(naive_macro) or naive_macro == 0:
+        skill_macro = None
+        delta_mae_macro = None
+        category = "undetermined"
+    else:
+        delta_mae_macro = float(model_macro - naive_macro)
+        skill_macro = float(1 - model_macro / naive_macro)
+        better = skill_macro >= threshold_better and (ci_upper_delta_mae is None or ci_upper_delta_mae < 0)
+        if better:
+            category = "better_than_naive"
+        elif skill_macro <= threshold_worse:
+            category = "worse_than_naive"
+        else:
+            category = "equivalent"
+
+    return {
+        "skill_by_horizon": skill_by_horizon,
+        "skill_macro": skill_macro,
+        "delta_mae_macro": delta_mae_macro,
+        "category": category,
+    }
