@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.19 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.21 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -351,14 +351,17 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** `python -m pytest tests/unit/test_forecasting_t25.py -v -p no:cacheprovider --basetemp=.pytest-t25-focused-final` (`.venv`) ? 8 passed. Mencakup range `diff_lag1` pada harga rekonstruksi, harga di atas rentang latih ditandai, horizon 0/8/negatif/non-integer/bool ditolak, dan hasil panggilan ulang identik. Smoke test `Lag1PlusOne` pada riwayat 1?40 juga menghasilkan `(41.0, 42.0, 43.0, 44.0, 45.0, 46.0, 47.0)`.
 
 ### T2.6 — Tes forecasting (T03, T04, T05, T06, T07, T08, T14, T15)
-- [ ] **T2.6** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5 | **Paralel:** Tidak
+- [x] **T2.6** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5 | **Paralel:** Tidak
 - **Tujuan:** Bukti inti anti-leakage pada jalur prediksi dan kebenaran rekursi.
-- **Langkah:** T03 (masking evaluasi: ubah aktual setelah `T` → keluaran identik); T04 (fitur baris-per-baris jalur inferensi = `build_feature_frame` penuh); T05 (pemotongan lookback = tanpa pemotongan); T06 (dummy `lag_1+1` → `y(T)+1…+7`; dummy `lag_7` memakai nilai prediksi sebagai sumber `lag_7` pada langkah ke-8+); T07 (riwayat asli tak berubah); T08 (naive → tujuh nilai konstan = `y(T)`); T14 (riwayat < 30 hari atau NaN di `T−29…T` ditolak tanpa angka); T15 sisi flag (dummy negatif ditandai).
-- **Target:** `tests/unit/test_forecasting.py`, `tests/unit/test_features_equivalence.py` (penanda `leakage`/`unit`)
-- **Output:** Delapan tes lulus.
+- **Langkah:** T03 (masking evaluasi: ubah aktual setelah `T` ? keluaran identik); T04 (fitur baris-per-baris jalur inferensi = `build_feature_frame` penuh); T05 (pemotongan lookback = tanpa pemotongan); T06 sesuai keputusan aktif di `data/DECISIONS.md` dan ml-spec ?14: dummy `lag_1+1`, `rolling_mean_7` dibanding hitungan rekursif manual, delta konstan `+1` pada `diff_lag1`, dummy `lag_7` yang memakai aktual untuk h?7, kesetaraan horizon 1 dengan elemen pertama horizon 7, serta penolakan horizon 0 dan 8 (langkah ke-8 di luar kontrak dan tidak diuji); T07 (riwayat asli tak berubah); T08 (naive ? tujuh nilai konstan = `y(T)`); T14 (riwayat < 30 hari atau NaN di `T?29?T` ditolak tanpa angka); T15 (nilai dummy ?0 ditolak).
+- **Target:** `tests/unit/test_forecasting.py` (penanda `leakage`/`unit`)
+- **Output:** Seluruh tes T03?T08, T14, dan T15 lulus mengikuti kontrak horizon publik 1?7.
 - **DoD:**
-  - [ ] T03–T08, T14, T15 (flag) lulus
-  - [ ] T03 gagal bila fungsi sengaja diberi riwayat penuh (uji mutasi manual dicatat)
+  - [x] T03?T08, T14, T15 lulus mengikuti definisi tes yang disetujui (langkah ke-8 dikecualikan)
+  - [x] T03 gagal bila fungsi sengaja diberi riwayat penuh (uji mutasi manual dicatat)
+- **Implementasi:** `tests/unit/test_forecasting.py` membuktikan masking aktual setelah origin, kesetaraan seluruh fitur dengan `build_feature_frame`, invariansi pemotongan lookback, rekursi `lag_1+1`, rolling mean, delta `diff_lag1`, dan semantik lag_7 sesuai horizon sah, riwayat asli tidak berubah, baseline naive, penolakan riwayat kurang/tidak lengkap, dan guard keluaran negatif.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_forecasting.py tests/unit/test_forecasting_t25.py -v -p no:cacheprovider --basetemp=.pytest-t26-complete-final` ? 23 passed (15 tes T2.6 dan 8 tes T2.5). Uji mutasi T03 lulus: memberikan seri dengan nilai masa depan yang diubah langsung ke forecasting menghasilkan keluaran berbeda dari pemotongan yang benar.
+- **Keputusan teknis:** mengikuti keputusan T06 yang telah disetujui (`data/DECISIONS.md`, entri ?Tes T06 disesuaikan dengan batas horizon 7?) dan ml-spec ?14. Horizon publik tetap 1?7; propagasi `lag_7` pada langkah ke-8 tidak diuji karena di luar kontrak. Rekursi dalam horizon dibuktikan melalui `lag_1+1` dan `rolling_mean_7`.
 
 ## E2.3 — Split dan evaluasi
 
@@ -1327,3 +1330,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.17 | 2026-12-14 | Implementasi awal T2.5; verifikasi tertunda karena interpreter awal tidak memiliki PyYAML |
 | 0.2.18 | 2026-12-14 | Smoke test T2.5 berhasil melalui Python virtual environment proyek |
 | 0.2.19 | 2026-12-14 | Clear T2.5 setelah delapan tes terarah membuktikan perilaku rentang harga, validasi horizon, dan determinisme |
+| 0.2.20 | 2026-12-14 | Tambah sepuluh tes T2.6 dan bukti mutasi T03; status task ditahan pada konflik langkah lag_7 ke-8 versus horizon maksimal tujuh |
+| 0.2.21 | 2026-12-14 | Selaraskan T06 dengan keputusan aktif horizon 1?7, lengkapi tes rolling_mean_7, diff_lag1, lag_7, dan batas horizon; clear T2.6 setelah 15 tes T2.6 dan 8 tes regresi T2.5 lulus |
