@@ -81,6 +81,16 @@ def test_gradient_boosting_uses_configured_fixed_values_and_config_seed():
     assert estimator.max_depth == 3
 
 
+@pytest.mark.parametrize("name", ["RandomForest", "GradientBoosting"])
+def test_tree_factory_does_not_enable_oob_or_early_stopping(name):
+    cfg = load_config()
+    estimator = make_estimator(name, {}, seed=cfg.ml["seed"])
+    estimator_params = estimator.get_params(deep=True)
+
+    assert estimator_params.get("oob_score", False) is False
+    assert estimator_params.get("n_iter_no_change") is None
+
+
 @pytest.mark.parametrize(
     "name,params",
     [

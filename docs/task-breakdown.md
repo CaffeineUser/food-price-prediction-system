@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.27 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.28 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -313,7 +313,7 @@ JALUR PARALEL:
 ## E2.2 — Estimator dan forecasting rekursif
 
 ### T2.4 — `estimators.py`
-- [ ] **T2.4** | **Prioritas:** Critical | **Estimasi:** 1,75 jam | **Dependensi:** T2.1 | **Paralel:** Ya (dengan T2.2, T2.3)
+- [x] **T2.4** | **Prioritas:** Critical | **Estimasi:** 1,75 jam | **Dependensi:** T2.1 | **Paralel:** Ya (dengan T2.2, T2.3)
 - **Tujuan:** Pabrik estimator dan baseline dengan antarmuka `predict` seragam.
 - **Langkah:**
   1. `NaiveEstimator` (`predict` mengembalikan `lag_1`) dan `SeasonalNaive7Estimator` (`lag_7`).
@@ -323,10 +323,11 @@ JALUR PARALEL:
 - **Output:** Pabrik estimator dan dua baseline.
 - **DoD:**
   - [x] `random_state` diambil dari `Config` (seed 42)
-  - [ ] Tidak ada parameter terlarang (diverifikasi T2.11/T16)
+  - [x] Tidak ada parameter terlarang (diverifikasi T2.11/T16)
 - **Implementasi:** baseline naive membaca `lag_1`/`lag_7`; factory membangun pipeline LinearRegression dengan one-hot untuk fitur kalender dan standardisasi fitur numerik, serta estimator RF/GB menggunakan parameter tetap dari konfigurasi, parameter terpilih, dan seed konfigurasi. Tidak ada proses `fit` di factory.
 - **Verifikasi (2026-12-14):** `python -m pytest tests/unit/test_estimators.py -v -p no:cacheprovider --basetemp=.pytest-t24-estimators` — 9 passed; regresi penuh `python -m pytest -p no:cacheprovider --basetemp=.pytest-t24-full` — 717 passed.
-- **Status DoD:** pemeriksaan langsung `src/estimators.py` tidak menemukan parameter terlarang atau proses fitting, tetapi checkbox formal parameter ditahan sampai pemeriksaan T2.11/T16 dilaksanakan.
+- **Verifikasi T2.4 (2026-12-14):** `.venv` `python -m pytest tests/unit/test_estimators.py tests/unit/test_no_shuffle.py -v -p no:cacheprovider --basetemp=.pytest-t24-clear-final` ? 12 passed. Tes runtime memastikan RF tidak memakai OOB dan RF/GB tidak mengaktifkan early stopping; pemindai AST T16 tidak menemukan splitter acak atau parameter terlarang pada jalur train/split/estimator/evaluate. Pemeriksaan kode factory memastikan tidak ada pemanggilan `fit` atau argumen terlarang.
+- **Status DoD:** seluruh DoD T2.4 terpenuhi; pemeriksaan formal yang tertunda dari T2.11/T16 kini selesai.
 
 ### T2.5 — `forecasting.py`: `recursive_forecast`
 - [x] **T2.5** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T2.2, T2.4 | **Paralel:** Tidak
@@ -1352,3 +1353,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.25 | 2026-12-14 | Implementasikan rolling-origin evaluation dengan pemotongan riwayat, filtering target imputasi per pasangan, dan pencatatan jumlah origin; tiga tes evaluator lulus |
 | 0.2.26 | 2026-12-14 | Tambahkan metrik per horizon, macro dan pooled, pelaporan MAPE terbuang, skill vs naive dan klasifikasi dengan ambang Config; delapan tes metrik/evaluator lulus |
 | 0.2.27 | 2026-12-14 | Clear T2.11 setelah tes T10 hitungan manual, T11 reproduksibilitas RF, dan T16 pemindai AST anti-shuffle lulus |
+| 0.2.28 | 2026-12-14 | Clear T2.4 setelah verifikasi T16 serta tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory |
