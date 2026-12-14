@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.16 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.17 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -322,8 +322,11 @@ JALUR PARALEL:
 - **Target:** `src/estimators.py`
 - **Output:** Pabrik estimator dan dua baseline.
 - **DoD:**
-  - [ ] `random_state` diambil dari `Config` (seed 42)
+  - [x] `random_state` diambil dari `Config` (seed 42)
   - [ ] Tidak ada parameter terlarang (diverifikasi T2.11/T16)
+- **Implementasi:** baseline naive membaca `lag_1`/`lag_7`; factory membangun pipeline LinearRegression dengan one-hot untuk fitur kalender dan standardisasi fitur numerik, serta estimator RF/GB menggunakan parameter tetap dari konfigurasi, parameter terpilih, dan seed konfigurasi. Tidak ada proses `fit` di factory.
+- **Verifikasi (2026-12-14):** `python -m pytest tests/unit/test_estimators.py -v -p no:cacheprovider --basetemp=.pytest-t24-estimators` — 9 passed; regresi penuh `python -m pytest -p no:cacheprovider --basetemp=.pytest-t24-full` — 717 passed.
+- **Status DoD:** pemeriksaan langsung `src/estimators.py` tidak menemukan parameter terlarang atau proses fitting, tetapi checkbox formal parameter ditahan sampai pemeriksaan T2.11/T16 dilaksanakan.
 
 ### T2.5 — `forecasting.py`: `recursive_forecast`
 - [ ] **T2.5** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T2.2, T2.4 | **Paralel:** Tidak
