@@ -65,6 +65,8 @@ DATA_SPEC_RULES: dict[str, tuple] = {
     "gate.max_pct_imputed": _num(0, 1),
     "gate.min_train_rows": _int(1),
     "gate.min_test_rows": _int(1),
+    "gate.v14_median_window_days": _int(1),
+    "gate.v14_shift_warn_pct": _num(0, None, lo_open=True),
     "inference.min_history_days": _int(1),
     "inference.nan_tolerance_in_window": _int(0),
     "inference.max_staleness_days_warn": _int(0),

@@ -1,6 +1,6 @@
 # Data Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.4 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
+> **Status:** Spesifikasi v0.2.5 (kriteria V14 Gerbang 1 ditetapkan 14 Desember 2026; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
 > **Dokumen induk:** `project-overview.md`
 > **Tanggal penyusunan:** 10 Desember 2026 (diperbarui 11 Desember 2026)
 > **Fungsi dokumen:** Kontrak data antara tahap pengumpulan, preprocessing, pelatihan, evaluasi, dan inferensi aplikasi Gradio. Seluruh kode di `src/` harus mengikuti dokumen ini; jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan perubahan (lihat Bagian 12 dan `data/DECISIONS.md`).
@@ -159,12 +159,12 @@ Aturan `preprocessing.py` terhadap Lapisan 0: mem-parse ulang `tanggal_raw` dan 
 | `price_level` | enum | Ya | Tidak | `konsumen_eceran` (nilai tetap per dataset) |
 | `price_idr` | float64 | Ya | **Ya** | Harga dalam rupiah per `unit`. `NaN` jika tidak ada observasi valid |
 | `unit` | enum | Ya | Tidak | `kg` (beras, cabai, telur; telur bisa `kg` atau `butir`, tetapkan satu) |
-| `obs_status` | enum | Ya | Tidak | `observed`, `missing`, `imputed_ffill`, `invalid_removed` (lihat Bagian 7) |
+| `obs_status` | enum | Ya | Tidak | `observed`, `source_missing`, `missing`, `imputed_ffill`, `invalid_removed` (lihat Bagian 7) |
 | `is_imputed` | bool | Ya | Tidak | `True` hanya jika `obs_status = imputed_ffill` |
 | `gap_length` | int | Ya | Tidak | Panjang rentetan hari tanpa observasi yang mencakup baris ini (0 jika `observed`) |
 | `source_name` | string | Ya | Tidak | `kementan_panel` / `pihps_bi` |
-| `source_file` | string | Ya | Tidak | Nama file raw asal (hubungan ke manifest) |
-| `retrieved_at` | datetime | Ya | Tidak | Salinan dari manifest |
+| `source_file` | string | Ya | Kondisional | Nama file raw asal; null hanya pada baris sintetis `missing` tanpa baris sumber |
+| `retrieved_at` | datetime | Ya | Kondisional | Salinan dari manifest; null hanya pada baris sintetis `missing` tanpa baris sumber |
 
 Satu seri diidentifikasi oleh `series_id = {commodity_id}__{region_id}__{price_level}`.
 
@@ -294,6 +294,8 @@ Seluruh ambang di atas (3, 7, 60, 20%) berstatus **[USULAN]**; ubah hanya dengan
 
 ### 7.3 Nilai tidak valid (bukan sekadar hilang)
 
+Token missing resmi dari T3.3 pada baris sumber tetap memiliki baris dan provenance sumber, dengan `price_idr = NaN` dan `obs_status = source_missing`. Status `missing` hanya untuk tanggal tanpa baris sumber yang dibuat saat reindex; pada baris sintetis itu `source_file` dan `retrieved_at` null. `source_missing` bukan gap kalender dan tidak boleh diimputasi. `invalid_removed` juga tetap terpisah dan tidak boleh diimputasi.
+
 | Pemeriksaan | Kriteria **[USULAN]** | Tindakan |
 |---|---|---|
 | Harga ≤ 0 | `price_idr <= 0` | Ubah ke `NaN`, `obs_status = invalid_removed`, catat |
@@ -316,22 +318,24 @@ Setiap pemeriksaan memiliki ID, tingkat keparahan, dan tindakan. **BLOCK** = pip
 |---|---|---|---|
 | **V01** | File raw ada dan tercatat di `MANIFEST.csv`; `sha256` cocok | BLOCK | Hentikan |
 | **V02** | Kolom wajib ada dan nama dikenal | BLOCK | Hentikan, tampilkan kolom yang hilang |
-| **V03** | Semua tanggal ter-parse; tidak ada tanggal masa depan | BLOCK | Hentikan |
+| **V03** | Semua tanggal ter-parse; tidak ada tanggal setelah `QualityContext.reference_date` yang dinormalisasi ke Asia/Jakarta | BLOCK | Hentikan |
 | **V04** | Seluruh nama komoditas/wilayah ada di tabel pemetaan | BLOCK | Hentikan, tampilkan nama tak dikenal |
 | **V05** | Satu `price_level` dan satu `unit` per seri | BLOCK | Hentikan |
 | **V06** | `(date, series_id)` unik setelah deduplikasi | BLOCK | Hentikan |
-| **V07** | Tidak ada harga ≤ 0 pada data bersih | BLOCK | Hentikan |
+| **V07** | `observed` dan `imputed_ffill` memiliki harga numerik positif; `imputed_ffill` konsisten dengan `is_imputed=True`; `missing`, `source_missing`, dan `invalid_removed` memiliki `price_idr=NaN`. Status/provenance harus konsisten dengan §4.2 | BLOCK | Hentikan |
 | **V08** | Kalender harian kontinu (tanpa tanggal terlewat di Lapisan 1) | BLOCK | Hentikan |
-| **V09** | Persentase hilang ≤ ambang (Bagian 8.4) | BLOCK | Seri ditolak |
-| **V10** | Panjang celah maksimum ≤ ambang | WARN→BLOCK | Segmentasi atau tolak |
+| **V09** | Persentase hari tanpa harga observasi asli valid: status `missing`, `imputed_ffill`, `source_missing`, dan `invalid_removed` dibagi total hari kalender per seri; setiap tanggal dihitung sekali. Kategori tetap dilaporkan terpisah | BLOCK jika > `gate.max_pct_missing_raw`; selain itu PASS |
+| **V10** | Panjang gap kalender asli dari `gap_length` sebelum imputasi, dihitung atas seluruh rentang seri termasuk gap yang membatasi segmen | 0–7 hari PASS; 8–14 hari WARN; >14 hari BLOCK |
 | **V11** | Rentang tanggal ≥ minimum | BLOCK | Seri ditolak |
 | **V12** | Lonjakan harian ekstrem | WARN | Tinjau manual |
 | **V13** | Harga konstan terlalu lama | WARN | Tinjau manual |
-| **V14** | Perubahan level struktural (uji sederhana: bandingkan median 90 hari sebelum/sesudah titik, tanda perubahan satuan/definisi) | WARN | Catat sebagai breakpoint |
-| **V15** | Jumlah imputasi ≤ ambang (mis. ≤ 10% dari baris) | WARN→BLOCK | Tinjau kebijakan imputasi |
+| **V14** | Skrining perubahan median menggunakan jendela 90 hari kalender di tiap sisi kandidat. Median memakai harga positif `observed` atau `imputed_ffill`; kecukupan tiap jendela dihitung dari harga positif `observed` asli minimal `ceil(90 × (1 - gate.max_pct_missing_raw))` = 77 hari. Kandidat bila perbedaan median absolut mencapai `gate.v14_shift_warn_pct` = 15% dari median sebelum | Tanpa kandidat: PASS/WARN. Dengan kandidat: WARN/WARN. Tidak cukup cakupan atau observasi: `not_evaluated`/WARN | Kandidat adalah sinyal untuk tinjauan manual, bukan bukti otomatis patahan sumber/definisi. V14 tidak menghasilkan BLOCK; Gate 1 tidak PASS bila V14 `not_evaluated` atau kandidat belum ditinjau |
+| **V15** | Jumlah hari `obs_status=imputed_ffill` dibagi total hari kalender per seri | > `gate.max_pct_imputed` BLOCK; selain itu PASS |
 | **V16** | Umur tanggal observasi asli valid terakhir terhadap tanggal `retrieved_at` dalam kalender Asia/Jakarta | Umur ≤ 7 hari PASS; > 7 sampai 30 hari WARN; > 30 hari BLOCK. Jika tanggal observasi/retrieval tidak dapat ditentukan, `not_evaluated` WARN |
-| **V17** | Konsistensi antarkomoditas: tanggal awal/akhir ketiga komoditas dapat dibandingkan | WARN | Pertimbangkan periode irisan |
-| **V18** | Perbandingan deskriptif lintas sumber: tren arah dan level Sumber A dibandingkan terhadap Sumber B (PIHPS BI, tanpa penggabungan dan bukan sebagai *ground truth*) | WARN | Catat selisih sistematis akibat beda survei/hari kerja (tidak memblokir Gerbang 1) |
+| **V17** | Rentang tanggal lintas seri: laporkan tanggal awal/akhir, irisan kalender, hari irisan, dan cakupan tiap seri | Rentang identik PASS; irisan parsial atau kosong WARN; tanpa ambang minimum |
+| **V18** | Perbandingan deskriptif Kementan–PIHPS BI hanya untuk wilayah, level, satuan, varian komoditas, dan tanggal yang benar-benar sebanding; tidak digabung dan bukan *ground truth* | WARN; `not_evaluated` jika tidak tersedia/tidak sebanding; tidak pernah BLOCK |
+
+V03 menerima tanggal acuan eksplisit melalui `QualityContext`; pemeriksaan tidak membaca jam sistem secara tersembunyi. Untuk V14, V16, V18, atau pemeriksaan lain yang belum dapat dijalankan, gunakan status `not_evaluated` dan alasan yang jelas, dengan severity sesuai tabel.
 
 ### 8.2 Pemeriksaan manual (sekali per seri)
 
@@ -339,6 +343,7 @@ Setiap pemeriksaan memiliki ID, tingkat keparahan, dan tindakan. **BLOCK** = pip
 - Cek acak ≥ 20 titik data (stratifikasi per tahun) terhadap tampilan situs sumber.
 - Tinjau 10 lonjakan terbesar dan 10 celah terpanjang beserta penjelasannya.
 - Periksa catatan/perubahan metodologi di situs sumber (perubahan pasar pelapor, perubahan definisi).
+- Untuk setiap rentang kandidat V14, cocokkan dengan catatan sumber dan pola pasar/pembanding yang tersedia; catat apakah ada perubahan definisi/pelaporan yang belum terjelaskan. Pergerakan harga saja bukan bukti patahan struktural.
 
 ### 8.3 Keluaran: `quality_report_<series_id>.json`
 
@@ -355,15 +360,17 @@ Setiap pemeriksaan memiliki ID, tingkat keparahan, dan tindakan. **BLOCK** = pip
   "price_stats": {"min": 0, "p1": 0, "median": 0, "p99": 0, "max": 0},
   "outliers_flagged": 0,
   "breakpoints": [],
-  "checks": {"V01": "pass", "V02": "pass"},
+  "checks": [{"check_id": "V01", "status": "pass", "severity": "BLOCK", "message": "...", "details": {}}],
   "gate_status": "PASS | FAIL",
   "decisions": ["..."]
 }
 ```
 
+Setiap hasil pemeriksaan memiliki `check_id`, `status` (`pass`, `warn`, `block`, `not_evaluated`), `severity` (`WARN` atau `BLOCK`), `message`, dan `details`. `block` hanya berpasangan dengan severity BLOCK; `warn` hanya dengan WARN; `pass` memakai severity pemeriksaan; `not_evaluated` mempertahankan severity pemeriksaan. V18 selalu WARN. `quality.py` menghasilkan report; orchestrator yang menghentikan pipeline pada BLOCK.
+
 ### 8.4 Gerbang Kelayakan Data (Gerbang 1)
 
-Seri hanya boleh masuk pemodelan jika **semua** terpenuhi **[USULAN]**:
+Seri hanya boleh masuk pemodelan jika **semua** kriteria Gerbang 1 terpenuhi. Ambang missing 15%, gap maksimum 14 hari, imputasi 10%, dan kriteria skrining V14 ditetapkan final untuk T3.12. Kandidat V14 dapat berstatus WARN tanpa menggagalkan Gate 1 setelah tinjauan manual §8.2 mendokumentasikan penjelasan yang memadai; V14 `not_evaluated` tetap menggagalkan Gate 1. Kriteria lain yang masih berlabel usulan tidak menjadi keputusan final hanya karena tercantum di tabel.
 
 | Kriteria | Ambang |
 |---|---|
@@ -372,9 +379,17 @@ Seri hanya boleh masuk pemodelan jika **semua** terpenuhi **[USULAN]**:
 | Celah terpanjang | ≤ 14 hari (celah lebih panjang memecah seri jadi segmen; tiap segmen ≥ 60 hari) |
 | Persentase nilai imputasi | ≤ 10% dari total hari |
 | Sampel layak latih setelah pembuatan fitur | ≥ 200 baris, dan ≥ 60 baris pada set uji akhir |
-| Definisi harga, satuan, wilayah | Konsisten sepanjang periode (tanpa breakpoint tak terjelaskan) |
+| Definisi harga, satuan, wilayah | Konsisten sepanjang periode; kandidat V14 ditinjau manual dan tidak ada patahan sumber/definisi yang belum terjelaskan |
+
+Raw availability menghitung hari `missing`, `imputed_ffill`, `source_missing`, atau `invalid_removed` (unik per tanggal); imputasi tetap tidak dianggap observasi asli. Persentase imputasi dihitung terpisah dari jumlah hari `imputed_ffill` terhadap total hari kalender.
+
+### 8.5 Kontrak pemeriksaan
+
+Kontrak fungsi: `run_checks(df, cfg, context=None) -> QualityReport`. `QualityContext` opsional dan eksplisit menyediakan `reference_date`, informasi raw manifest/files, mapping komoditas/wilayah, serta DataFrame PIHPS BI. Tidak ada I/O eksternal tersembunyi. Fungsi read-only dan deterministik. Pemeriksaan wajib BLOCK yang tidak dapat dievaluasi menghasilkan `not_evaluated` dengan severity BLOCK (fail-closed); V18 tetap `not_evaluated` WARN bila pembanding tidak ada/tidak sebanding.
 
 Hasil gerbang dicatat per komoditas. Jika hanya sebagian komoditas lolos, lanjutkan dengan yang lolos dan revisi ruang lingkup secara eksplisit di `project-overview.md`.
+
+Kriteria V14 yang disetujui untuk T3.12: jendela kalender 90 hari di sebelum dan sesudah tanggal kandidat; perubahan median absolut minimal 15%; minimal 77 harga observasi asli positif per sisi, diturunkan dari batas kehilangan observasi mentah 15% pada konfigurasi. Harga `imputed_ffill` boleh berkontribusi pada median agar skrining selaras dengan seri Lapisan 1, tetapi tidak menambah hitungan minimum observasi asli. Semua jendela penuh harus memenuhi minimum agar hasil dapat dievaluasi. Kandidat menghasilkan WARN dan wajib ditinjau manual; setelah review T3.10 menyimpulkan pergerakan cabai yang terdeteksi merupakan siklus pasar yang paralel dengan PIHPS, tanpa patahan pelaporan/definisi yang belum terjelaskan, WARN tersebut tidak menggagalkan Gate 1. Kekurangan data menghasilkan `not_evaluated` dan Gate 1 tetap gagal-aman.
 
 ---
 
@@ -486,6 +501,8 @@ gate:
   max_pct_imputed: 0.10
   min_train_rows: 200
   min_test_rows: 60
+  v14_median_window_days: 90
+  v14_shift_warn_pct: 15
 inference:
   min_history_days: 30
   nan_tolerance_in_window: 0
@@ -543,13 +560,13 @@ Checklist kriteria Gerbang 0:
 
 **Gerbang 1 — Kualitas**
 
-- [ ] Preprocessing langkah 1–16 berjalan ulang tanpa galat dari raw
-- [ ] Pemeriksaan V01–V18 selesai; tidak ada BLOCK
-- [ ] `quality_report` dibuat untuk setiap seri dan `gate_status = PASS`
-- [ ] Pemeriksaan manual (8.2) selesai dan temuan dicatat
-- [ ] Keputusan imputasi dan segmentasi tercatat di `DECISIONS.md`
-- [ ] Tanggal batas latih/validasi/uji ditetapkan **sebelum** melihat metrik model
-- [ ] Cross-check bulanan (V18) dilakukan jika dataset pembanding tersedia
+- [x] Preprocessing langkah 1–16 berjalan ulang tanpa galat dari raw (T3.12)
+- [x] Pemeriksaan V01–V18 selesai; tidak ada BLOCK (T3.12)
+- [x] `quality_report` dibuat untuk setiap seri dan `gate_status = PASS` (T3.12)
+- [x] Pemeriksaan manual (8.2) selesai dan temuan dicatat di `docs/eda-report.md`
+- [x] Keputusan imputasi dan segmentasi tercatat di `DECISIONS.md`
+- [x] Tanggal batas latih/validasi/uji ditetapkan **sebelum** melihat metrik model (OD-07)
+- [x] Cross-check deskriptif PIHPS dilakukan terpisah dalam T3.10; sumber tidak digabungkan dan PIHPS bukan ground truth
 
 ---
 
@@ -563,3 +580,4 @@ Checklist kriteria Gerbang 0:
 | 0.2.2 | 2026-12-12 | Penambahan aturan snapshot beririsan (`registered_overlap`) dan validasi metadata pendaftaran terhadap isi berkas dan mapping pada §2.4 (perluasan KK-04; lihat `DECISIONS.md`). Tidak ada perubahan skema manifest 22 kolom maupun cakupan data |
 | 0.2.3 | 2026-12-12 | Klarifikasi hasil keputusan pemilik proyek untuk T3.2: aturan `retrieved_at`, normalisasi tengah malam, tahun di luar rentang (§5.1); pencocokan `casefold()` (§9 langkah 3) dan cakupan pemetaan kolom T3.2 (§9 langkah 2). Tidak ada perubahan skema atau cakupan data |
 | 0.2.4 | 2026-12-14 | Finalisasi OD-05: batas freshness 7/30 hari; V16 memakai tanggal observasi asli valid terakhir terhadap tanggal akuisisi WIB, sedangkan inference membandingkan tanggal terakhir dengan tanggal kini WIB. Tidak mengubah skema Lapisan 1/2 atau nilai konfigurasi yang sudah sama |
+| 0.2.5 | 2026-12-14 | Finalisasi kriteria V14 T3.12: jendela median 90 hari, kandidat ≥15%, minimum 77 observasi asli per sisi turunan dari batas missing 15%; kandidat perlu tinjauan manual, dan V14 `not_evaluated` tetap fail-closed. Gate 1 lulus hanya bila tinjauan tidak menemukan patahan yang belum terjelaskan |

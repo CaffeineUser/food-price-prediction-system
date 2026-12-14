@@ -63,6 +63,10 @@ Dampak (baris/seri terdampak): Seluruh 3 seri target (kementan_panel_sumut_*.csv
 Versi spesifikasi: data-specification.md 0.1 -> 0.2
 ```
 
+### T3.5 corrective — status harga sumber kosong (2026-12-13)
+
+Menambahkan `source_missing` untuk baris sumber yang token harganya merupakan token missing resmi T3.3. Baris mempertahankan provenance, `price_idr=NaN`, dan `is_imputed=False`; hanya tanggal yang tidak memiliki baris sumber setelah reindex berstatus `missing`. `source_missing` dan `invalid_removed` tidak termasuk gap kalender dan tidak boleh menjadi sumber atau target imputasi. `source_file` dan `retrieved_at` boleh null hanya pada baris sintetis `missing`. Tidak mengubah OD-06.
+
 ---
 
 ### Keputusan Pemilik Proyek (2026-12-11) — Otorisasi Penggunaan Terbatas & Pengelolaan Risiko
@@ -439,6 +443,16 @@ Outlier hanya ditandai jika observasi bersebelahan pada tanggal kalender, dengan
 Menggantikan ketentuan yang bertentangan pada data-specification.md §6 dan §7.3. Tidak mengubah T3.3, mapping/config, atau data raw.
 ```
 
+### T3.6 — Quality checks dan QualityReport (2026-12-13)
+
+```text
+[2026-12-13] Keputusan pemilik proyek untuk spesifikasi T3.6: V07 memvalidasi konsistensi harga dan obs_status (observed/imputed_ffill wajib positif; missing/source_missing/invalid_removed wajib NaN; imputed_ffill wajib is_imputed=True; status sumber mempertahankan provenance). V09 raw availability per seri = tanggal unik berstatus missing, imputed_ffill, source_missing, atau invalid_removed / total hari kalender; <=15% PASS, >15% BLOCK. V10 memakai gap_length asli seluruh rentang seri: 0–7 PASS, 8–14 WARN, >14 BLOCK. V15 = hari imputed_ffill / total hari kalender per seri; <=10% PASS, >10% BLOCK. V14 sementara not_evaluated WARN sampai kriteria perubahan dan minimum observasi valid disetujui. V16 not_evaluated WARN sampai OD-05 final; tanggal dievaluasi dalam kalender Asia/Jakarta. V17 melaporkan irisan dan cakupan rentang tanpa threshold minimum. V03 memakai reference_date eksplisit pada QualityContext, tanpa jam sistem tersembunyi.
+QualityReport CheckResult: check_id, status (pass/warn/block/not_evaluated), severity (WARN/BLOCK), message, details; block hanya severity BLOCK, warn hanya WARN, pass/not_evaluated mempertahankan severity pemeriksaan. V18 selalu WARN, not_evaluated bila PIHPS BI tidak tersedia/tidak sebanding, tidak pernah memblokir. QualityContext opsional menyediakan reference_date, info raw manifest/files, mapping, dan DataFrame PIHPS BI. run_checks(df,cfg,context=None) read-only dan deterministik; pemeriksaan BLOCK wajib yang tak dapat dievaluasi menghasilkan not_evaluated BLOCK (fail-closed); orchestrator yang menghentikan pipeline.
+Menggantikan definisi/ketidakjelasan yang relevan pada data-specification.md §8.1, §8.3, §8.4 dan task-breakdown.md T3.6. OD-05 tetap pending; kriteria V14 tetap pending. Tidak mengubah konfigurasi atau data.
+Dampak: kontrak laporan pemeriksaan kualitas untuk seri Layer 1.
+Versi spesifikasi: data-specification.md 0.2.4 -> perubahan dokumentasi T3.6 (versi formal belum dinaikkan).
+```
+
 ### OD-05 — Ambang Usia Data (2026-12-14)
 
 ```text
@@ -460,4 +474,14 @@ Alasan: tiap `series_id` adalah target harga dan distribusi waktu yang berbeda, 
 Dampak: tiga seri cakupan saat ini menghasilkan tiga jalur pemodelan/artefak terpisah setelah masing-masing lulus Gerbang 1. Tidak ada model yang dilatih dan tidak ada metrik yang dihitung oleh keputusan ini.
 Menggantikan status PENDING dan usulan awal OD-08 pada Ringkasan Keputusan Terbuka serta penanda [USULAN] OD-08 pada `ml-specification.md` §1. Tidak mengubah status OML-06.
 Versi spesifikasi: `ml-specification.md` 0.2.1 -> 0.2.2; `ml_spec_version` pada konfigurasi dan metadata ikut diselaraskan. Tidak mengubah nilai parameter konfigurasi, data, split, fitur, atau protokol evaluasi.
+```
+
+### T3.12 — Kriteria V14 dan kelulusan Gerbang 1 (2026-12-14)
+
+```text
+[2026-12-14] Keputusan pemilik proyek: menetapkan kriteria V14 untuk menyelesaikan T3.12. V14 membandingkan median harga positif dalam 90 hari kalender sebelum dan 90 hari sesudah setiap tanggal kandidat. Harga `observed` dan `imputed_ffill` dapat menyumbang median; kecukupan data dihitung hanya dari observasi asli positif berstatus `observed`. Minimum tiap jendela = ceil(90 × (1 - gate.max_pct_missing_raw)) = 77 observasi, sehingga turunan minimum mengikuti batas kehilangan observasi Gerbang 1 yang sudah disetujui (15%), bukan threshold minimum baru yang tak berdasar. Kandidat muncul bila |median_sesudah - median_sebelum| / median_sebelum >= 15%; angka 15% berasal dari skrining 90-hari EDA T3.10 dan disimpan pada konfigurasi.
+Perlakuan: tidak ada kandidat -> PASS/WARN; kandidat -> WARN/WARN dan ditinjau manual; cakupan atau observasi minimum tidak memadai -> not_evaluated/WARN. V14 tidak memblokir langsung, tetapi Gerbang 1 gagal-aman jika V14 not_evaluated. Setelah tinjauan manual T3.10, kandidat Cabai Merah Keriting ditafsirkan sebagai siklus harga/pasokan yang bergerak selaras dengan pembanding PIHPS (r=0,9577), bukan perubahan satuan/definisi/pelaporan yang belum terjelaskan. Kandidat V14 yang telah ditinjau tidak menggagalkan Gate; temuan pasar tetap dilaporkan.
+Menggantikan pernyataan “kriteria V14 tetap pending” pada entri T3.6 (2026-12-13), keterangan V14 pending pada `docs/data-specification.md` v0.2.4 §8.1/§8.4, dan keterangan Gate 1 tertahan V14 pada `docs/task-breakdown.md` v0.2.12. Mengoperasionalkan Gate 1 tanpa mengubah definisi harga, data, threshold missing/gap/imputasi, atau cakupan seri.
+Dampak: tiga seri saat ini dievaluasi per seri; laporan terakhir memberi Gate PASS untuk beras medium, cabai merah keriting, dan telur ayam ras. Cabai tetap memiliki WARN V14 yang sudah ditinjau; ketiganya memiliki V18 not_evaluated/WARN karena pembandingan otomatis tidak tersedia. Tidak ada model dilatih atau metrik model dihitung. Tidak ada perubahan data/raw atau manifest.
+Versi spesifikasi: `docs/data-specification.md` 0.2.4 -> 0.2.5; `task-breakdown.md` 0.2.12 -> 0.2.13.
 ```

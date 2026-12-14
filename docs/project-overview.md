@@ -75,11 +75,15 @@ mengikuti status OML-06 pada spesifikasi ML. Dengan tiga seri yang saat ini
 dicakup, sistem akan mengelola tiga model terpisah setelah seri terkait lulus
 Gerbang 1.
 
-Ketiga komoditas final tetap menjadi cakupan proyek. Quality report
-terakhir menunjukkan ketiganya belum lolos Gerbang 1 karena kriteria
-breakpoint V14 masih `not_evaluated`; tidak ada hasil parsial yang
-mendasari pengurangan cakupan. Gerbang 1 tetap harus lulus per seri
-sebelum data riil digunakan untuk pemodelan.
+Ketiga komoditas final tetap menjadi cakupan proyek. Setelah kriteria V14
+ditetapkan pada T3.12 dan hasil 90-hari ditinjau terhadap EDA T3.10, ketiga
+seri lulus Gerbang 1. Skrining V14 menandai siklus harga cabai sebagai WARN;
+tinjauan manual mengaitkannya dengan siklus pasar/pasokan, bukan perubahan
+definisi atau pelaporan yang belum terjelaskan. V18 tetap
+`not_evaluated/WARN` karena pasangan otomatis PIHPS belum dapat dibentuk;
+cross-check deskriptif EDA tidak menggabungkan kedua sumber dan bukan
+ground truth. Gerbang 1 tetap wajib lulus per seri sebelum data riil dipakai
+untuk pemodelan lokal akademik.
 
 ### 4.3 Periode dan frekuensi data
 
