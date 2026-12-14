@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-14
+- **T2.1 fixture sintetis:** tambah deret tren, random walk dengan seed dari konfigurasi, gap NaN terkontrol, dan dummy predictor untuk `lag_1 + 1`, `lag_7`, serta keluaran negatif. Verifikasi fixture: 7 tes lulus; tidak mengubah produksi atau data.
 - **Quality regression warnings:** tetapkan parsing tanggal Layer 1 pada format ISO 8601 secara eksplisit dan gunakan `Series.dt.day_of_week` yang tidak deprecated. Regression penuh kini berjalan tanpa warning.
 - **T3.11 OD-05/OD-08:** tetapkan PASS ≤ 7 hari, WARN > 7 sampai 30 hari, dan BLOCK > 30 hari untuk freshness V16 serta inference; tetapkan satu model terpisah per `series_id`. Status OML-06 tentang strategi algoritma tidak berubah. V16 membandingkan observasi asli valid terakhir dengan tanggal `retrieved_at` WIB. Tidak ada model dilatih atau metrik dihitung.
 - **T3.12 Gerbang 1:** pemilik proyek menetapkan skrining V14 90 hari, kandidat pergeseran median ≥15%, dan minimum 77 observasi asli per jendela (turunan batas missing 15%). Kandidat cabai ditinjau memakai EDA T3.10 dan dijelaskan sebagai siklus harga/pasokan. `train prepare` berhasil, deterministik, tanpa BLOCK, dan ketiga seri mendapat `gate_status=PASS`; V18 tetap `not_evaluated/WARN` sebagai pembanding nonblocking. T3.12 DoD terpenuhi; tidak ada training atau evaluasi model.
