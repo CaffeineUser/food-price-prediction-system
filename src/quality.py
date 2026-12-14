@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import re
 from pathlib import Path
@@ -137,6 +137,28 @@ def _json_default(value):
     if isinstance(value, (tuple, set)):
         return list(value)
     raise TypeError(f"Nilai tidak dapat diserialisasi ke JSON: {type(value).__name__}")
+
+
+def _jakarta_calendar_date(value):
+    """Parse a retrieval date as a WIB calendar date; reject naive datetimes."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            try:
+                return date.fromisoformat(text)
+            except ValueError:
+                return None
+        try:
+            value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            return None
+        return value.astimezone(timezone(timedelta(hours=7))).date()
+    return None
 
 
 def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> QualityReport:
@@ -284,7 +306,40 @@ def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> 
         add("not_evaluated","WARN","Structural change threshold and minimum observations pending")
         imp=cats["imputed_ffill"]; imp_pct=imp/days_n if days_n else None; imp_limit=cfg.data_spec["gate"]["max_pct_imputed"]
         add("not_evaluated" if not days_n or "obs_status" not in g else ("block" if imp_pct>imp_limit else "pass"),"BLOCK","Imputation percentage",{"imputed_days":imp,"calendar_days":days_n,"fraction":imp_pct,"threshold":imp_limit})
-        add("not_evaluated","WARN","OD-05 freshness policy pending")
+        freshness_missing = sorted({"date", "obs_status", "price_idr", "retrieved_at"} - set(g.columns))
+        fresh_details = {"missing_columns": freshness_missing}
+        fresh_status, fresh_severity = "not_evaluated", "WARN"
+        if not freshness_missing:
+            prices_for_freshness = pd.to_numeric(g["price_idr"], errors="coerce")
+            valid_observed = (g["obs_status"].eq("observed") & prices_for_freshness.gt(0)
+                              & g["_quality_date"].notna())
+            retrieval_rows = g.loc[g["obs_status"].ne("missing") & g["retrieved_at"].notna()]
+            retrieval_dates = [_jakarta_calendar_date(value) for value in retrieval_rows["retrieved_at"]]
+            last_observed = g.loc[valid_observed, "_quality_date"].max()
+            invalid_retrieval_rows = retrieval_rows.index[
+                pd.Series([value is None for value in retrieval_dates], index=retrieval_rows.index)
+            ].tolist()
+            if not valid_observed.any():
+                fresh_details["reason"] = "no_valid_original_observation"
+            elif not len(retrieval_rows):
+                fresh_details["reason"] = "retrieval_date_unavailable"
+            elif invalid_retrieval_rows:
+                fresh_details["reason"] = "invalid_or_timezone_naive_retrieved_at"
+                fresh_details["invalid_retrieved_at_rows"] = [str(index) for index in invalid_retrieval_rows]
+            else:
+                retrieved_date = max(retrieval_dates)
+                age_days = (retrieved_date - last_observed.date()).days
+                warn_days = cfg.data_spec["inference"]["max_staleness_days_warn"]
+                block_days = cfg.data_spec["inference"]["max_staleness_days_block"]
+                fresh_details.update({"last_observed_date": str(last_observed.date()),
+                                      "retrieved_date": retrieved_date.isoformat(), "age_days": age_days,
+                                      "warn_after_days": warn_days, "block_after_days": block_days})
+                if age_days < 0:
+                    fresh_details["reason"] = "last_observation_after_retrieved_date"
+                else:
+                    fresh_status = "block" if age_days > block_days else ("warn" if age_days > warn_days else "pass")
+                    fresh_severity = "BLOCK" if fresh_status == "block" else "WARN"
+        add(fresh_status, fresh_severity, "Last valid observation freshness", fresh_details)
         checks.append(v17result)
         pihps=ctx.pihps_df if ctx else None
         if pihps is None or pihps.empty:
@@ -377,6 +432,8 @@ def run_checks(df: pd.DataFrame, cfg, context: QualityContext | None = None) -> 
                 projection_reasons.append(f"{check_id} does not establish its gate criterion ({check.status})")
         if check_by_id["V14"].status != "pass":
             projection_reasons.append("breakpoint criterion unverified; V14 is not_evaluated")
+        if check_by_id["V16"].status == "block":
+            projection_reasons.append("last valid observation exceeds the OD-05 block threshold")
         gate_status = "FAIL" if projection_reasons else "PASS"
         reports.append(SeriesQualityReport(str(sid),tuple(checks),date_range,gate_status,
             decisions=tuple(projection_reasons),

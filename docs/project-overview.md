@@ -55,11 +55,11 @@ keterbatasan.
 
 ### 4.1 Komoditas awal
 
-Komoditas yang direncanakan:
+Komoditas dalam ruang lingkup final data (`OD-04`):
 
--   Beras medium
--   Cabai merah
--   Telur ayam ras
+-   Beras Medium
+-   Cabai Merah Keriting
+-   Telur Ayam Ras
 
 Nama komoditas harus disesuaikan dengan nomenklatur yang benar-benar
 tersedia pada sumber data. Jangan menggabungkan kategori yang berbeda
@@ -67,15 +67,19 @@ hanya karena namanya mirip.
 
 ### 4.2 Wilayah dan tingkat harga
 
-Gunakan satu tingkat harga yang konsisten, misalnya harga
-konsumen/eceran, serta satu cakupan wilayah yang dapat dipertahankan
-sepanjang periode dataset. Pilihan awal dapat berupa tingkat nasional
-atau satu provinsi.
+Ruang lingkup wilayah final adalah **Provinsi Sumatera Utara** (`sumut`,
+`OD-02`) dan tingkat harga Konsumen/eceran dalam Rp/kg (`OD-03`). Proyek
+tidak menyediakan pilihan wilayah lain. Sesuai keputusan `OD-08`, setiap
+`series_id` memiliki model terpisah. Strategi pemilihan algoritma tetap
+mengikuti status OML-06 pada spesifikasi ML. Dengan tiga seri yang saat ini
+dicakup, sistem akan mengelola tiga model terpisah setelah seri terkait lulus
+Gerbang 1.
 
-Pemilihan wilayah final dilakukan setelah pemeriksaan ketersediaan,
-kelengkapan, dan konsistensi data. Antarmuka boleh menyediakan pilihan
-wilayah hanya jika setiap pilihan memiliki data dan model yang telah
-divalidasi.
+Ketiga komoditas final tetap menjadi cakupan proyek. Quality report
+terakhir menunjukkan ketiganya belum lolos Gerbang 1 karena kriteria
+breakpoint V14 masih `not_evaluated`; tidak ada hasil parsial yang
+mendasari pengurangan cakupan. Gerbang 1 tetap harus lulus per seri
+sebelum data riil digunakan untuk pemodelan.
 
 ### 4.3 Periode dan frekuensi data
 

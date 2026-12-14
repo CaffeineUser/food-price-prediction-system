@@ -140,6 +140,50 @@ def test_v15_imputation_threshold(n,status):
     assert c.status==status and c.details["fraction"]==n/100 and c.details["threshold"]==.1
 
 
+@pytest.mark.parametrize("age,status,severity",[(7,"pass","WARN"),(8,"warn","WARN"),(30,"warn","WARN"),(31,"block","BLOCK")])
+def test_v16_staleness_threshold_boundaries(age,status,severity):
+    from datetime import date
+    retrieved = pd.Timestamp("2024-02-01")
+    df = frame(1)
+    df["date"] = [retrieved - pd.Timedelta(days=age)]
+    df["retrieved_at"] = [retrieved.date().isoformat()]
+
+    result = run_checks(df, load_config(), QualityContext(reference_date=date(2024, 2, 1))).series_reports[0]
+    check = result.checks[15]
+
+    assert (check.status, check.severity) == (status, severity)
+    assert check.details["age_days"] == age
+    assert check.details["warn_after_days"] == 7 and check.details["block_after_days"] == 30
+    assert ("OD-05 block threshold" in " ".join(result.decisions)) == (status == "block")
+
+
+def test_v16_uses_wib_calendar_date_and_last_original_observation():
+    from datetime import date
+    df = frame(2)
+    df["date"] = pd.to_datetime(["2024-01-01", "2024-01-02"])
+    df["obs_status"] = ["observed", "imputed_ffill"]
+    df["is_imputed"] = [False, True]
+    df["retrieved_at"] = ["2024-01-01T18:00:00+00:00"] * 2
+
+    check = run_checks(df, load_config(), QualityContext(reference_date=date(2024, 1, 2))).series_reports[0].checks[15]
+
+    assert check.status == "pass" and check.details["last_observed_date"] == "2024-01-01"
+    assert check.details["retrieved_date"] == "2024-01-02" and check.details["age_days"] == 1
+
+
+@pytest.mark.parametrize("status,retrieved_at",[("imputed_ffill", "2024-02-01"), ("observed", "2024-02-01T08:00:00")])
+def test_v16_does_not_pass_without_original_observation_or_valid_retrieval_timezone(status,retrieved_at):
+    df = frame(1)
+    df["obs_status"] = [status]
+    df["is_imputed"] = [status == "imputed_ffill"]
+    df["retrieved_at"] = [retrieved_at]
+
+    check = run_checks(df, load_config(), QualityContext()).series_reports[0].checks[15]
+
+    assert check.status == "not_evaluated" and check.severity == "WARN"
+    assert "reason" in check.details
+
+
 def test_v02_type_and_nullability_errors_reported():
     df=frame(2);df["is_imputed"]="false";df.loc[1,"region_id"]=None
     c=checks(df)[1]

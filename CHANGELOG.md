@@ -6,6 +6,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 
 ## [Belum dirilis]
 
+### 2026-12-14
+- **T3.11 OD-05/OD-08:** tetapkan PASS ≤ 7 hari, WARN > 7 sampai 30 hari, dan BLOCK > 30 hari untuk freshness V16 serta inference; tetapkan satu model terpisah per `series_id`. Status OML-06 tentang strategi algoritma tidak berubah. V16 membandingkan observasi asli valid terakhir dengan tanggal `retrieved_at` WIB dan menandai BLOCK sebagai alasan gagal Gerbang 1. Konfigurasi 7/30 sudah sesuai. Tidak ada model dilatih atau metrik dihitung; Gerbang 1 tetap belum lulus karena V14 `not_evaluated`.
+
 ### 2026-12-13
 - **T3.9 tes preprocessing dan quality:** tambah CSV fixture kecil untuk tanggal bulan Indonesia dan harga Indonesia; tegaskan batas imputasi OD-06 per gap serta larangan interpolasi, `bfill`, dan pengisian harga dengan mean global. Tes T3.9 menggunakan cakupan T3.2–T3.6 yang telah tersedia; tidak mengubah produksi. Verifikasi: 435 tes fokus dan 674 tes regresi lulus; manifest PASS (7 berkas).
 - **T3.8 `train prepare`:** tambahkan RunContext dan CLI offline yang memverifikasi manifest, menjalankan ingest/preprocessing/quality berurutan, menyimpan quality report, dan menghentikan penulisan Lapisan 1 saat Gerbang 1 gagal. Output CSV sukses ditulis deterministik dan atomik; log per run disimpan di `reports/runs/`.

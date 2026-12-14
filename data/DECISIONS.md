@@ -28,10 +28,10 @@
 | **OD-02** | Cakupan wilayah | **Provinsi Sumatera Utara** (`sumut`) | **DITETAPKAN** | Sesuai ketetapan proyek (`wilayah=12` di Kementan; `province_id=2` di PIHPS BI). Evaluasi kelayakan Gerbang 1 per seri diselesaikan di Tahap 3. |
 | **OD-03** | Tingkat harga dan satuan | **Tingkat harga Konsumen** (`konsumen_eceran`), satuan **Rp/kg** (`kg`) | **DITETAPKAN** | Sumber A memakai `level=3` (`Konsumen`, `Rp/kg`). Sumber B (`Konsumen (Pasar Tradisional)`, `Rp/kg`) hanya untuk pembandingan deskriptif dan tidak digabung. |
 | **OD-04** | Daftar komoditas & pemetaan nomenklatur | **Beras Medium**, **Cabai Merah Keriting**, **Telur Ayam Ras** (Sumber A) | **DITETAPKAN** | Varian cabai dikunci ke `Cabai Merah Keriting`. Dipetakan terpisah di `data/commodity_mapping.csv`; komoditas PIHPS BI (`Medium I/II`, `Telur Ayam Ras Segar`, `Cabai Merah Keriting` pasar tradisional) **tidak** dianggap identik. |
-| **OD-05** | Ambang usia data (*staleness*) | Usulan awal: peringatan > 7 hari, blokir > 30 hari | **PENDING** (Tahap 3) | Nilai awal dimuat di `data/data_spec_config.yaml`; dikunci pada Tahap 3. |
+| **OD-05** | Ambang usia data (*staleness*) | PASS ≤ 7 hari; WARN > 7 sampai 30 hari; BLOCK > 30 hari. Untuk V16 umur dihitung dari observasi asli valid terakhir ke tanggal akuisisi WIB; untuk inference ke tanggal kini WIB | **DITETAPKAN** (2026-12-14) | Disetujui pemilik proyek; konfigurasi 7/30 yang sudah ada dipertahankan. |
 | **OD-06** | Penanganan tanggal hilang & toleransi jendela fitur | `ffill(limit=3)` kausal per celah, `nan_tolerance_in_window=0` | **DITETAPKAN** (2026-12-12; `ml-specification.md` v0.2 §4.3) | Berdasarkan EDA atas 4 tanggal libur hilang (lihat catatan rinci di bawah). |
 | **OD-07** | Tanggal batas split kronologis (`train_end`, `val_end`, `test_end`) | `2026-01-30` / `2026-07-06` / `2026-12-10` (731 / 157 / 157 hari) | **DITETAPKAN** (2026-12-12; `ml-specification.md` v0.2 §7.3) | Ditetapkan sebelum model pertama dilatih; diverifikasi ulang pada Langkah 2 (Gerbang 2). |
-| **OD-08** | Unit model | Usulan awal: satu model per `series_id` (`komoditas × wilayah × tingkat_harga`) | **PENDING** (Tahap 3) | Mengikuti penetapan tunggal wilayah `sumut` dan tingkat `konsumen_eceran`. |
+| **OD-08** | Unit model | Satu model terpisah per `series_id` (`komoditas × wilayah × tingkat_harga`); strategi algoritma dirujuk ke OML-06 (masih usulan) | **DITETAPKAN** (2026-12-14) | Disetujui pemilik proyek sebagai bagian T3.11. Tiga seri saat ini berarti tiga model/artifak terpisah setelah Gerbang 1 lulus. |
 | **OD-09** | Kebijakan ketidakcocokan versi pustaka | Usulan awal: peringatan (`W-LIB-VERSION`) | **PENDING** (Tahap 6/7) | — |
 | **OD-10** | Sumber riwayat inferensi | Usulan awal: `data/processed/prices_long_clean.csv` | **PENDING** (Tahap 7) | — |
 
@@ -437,4 +437,27 @@ Keputusan final: duplikat identik disimpan satu kali. Harga sama dengan perbedaa
 Harga numerik <= 0 menjadi NaN dengan obs_status=invalid_removed. Token missing resmi T3.3 tetap NaN; teks nonnumerik tak dikenal tetap DataValidationError/fail-closed dari parser T3.3.
 Outlier hanya ditandai jika observasi bersebelahan pada tanggal kalender, dengan outlier.daily_change_flag_pct dari konfigurasi. Harga tidak diubah; pasangan yang terpisah oleh gap dihitung di step_log.
 Menggantikan ketentuan yang bertentangan pada data-specification.md §6 dan §7.3. Tidak mengubah T3.3, mapping/config, atau data raw.
+```
+
+### OD-05 — Ambang Usia Data (2026-12-14)
+
+```text
+[2026-12-14] Keputusan pemilik proyek: OD-05 — menyetujui batas umur data: PASS bila umur <= 7 hari, WARN bila umur > 7 sampai dengan 30 hari, dan BLOCK bila umur > 30 hari. Ambang yang sama dipakai untuk V16 dan pemeriksaan staleness inference.
+Definisi pengukuran: V16 membandingkan tanggal observasi asli valid terakhir dengan tanggal `retrieved_at` dalam kalender Asia/Jakarta (WIB); inference membandingkan tanggal observasi valid terakhir dengan tanggal kini dalam kalender Asia/Jakarta. Tanggal tepat pada batas 7 hari PASS; tepat 30 hari WARN.
+Alasan: menyetujui usulan awal OD-05 yang telah tersimpan di `data/data_spec_config.yaml`, menjaga perilaku gerbang terhadap dataset yang tidak diperbarui, serta menyediakan peringatan sebelum data melewati batas blokir.
+Implementasi: `quality.py` mengevaluasi V16 per seri dan memasukkan BLOCK V16 ke keputusan Gerbang 1. `inference.max_staleness_days_warn=7` dan `inference.max_staleness_days_block=30` sudah sesuai sehingga tidak diubah.
+Menggantikan status PENDING dan usulan awal OD-05 pada Ringkasan Keputusan Terbuka; menggantikan pernyataan OD-05 pending pada entri keputusan T3.6 (2026-12-13), serta aturan [USULAN] staleness pada `data-specification.md` §8.1 dan §10.
+Dampak: semua seri Kementan yang memakai V16 dan semua seri yang kelak diperiksa saat inference. Laporan quality terakhir memuat tiga seri target; tiap seri mempunyai tanggal observasi terakhir 2026-12-10 dan `retrieved_at` WIB 2026-12-11 (umur V16 = 1 hari). Laporan tersebut tetap FAIL karena kriteria V14 masih `not_evaluated`; tidak ada subset komoditas yang dinyatakan lolos.
+Versi spesifikasi: data-specification.md 0.2.3 -> 0.2.4. Tidak ada perubahan data raw, manifest, skema Lapisan 1/2, atau nilai konfigurasi.
+```
+
+### OD-08 — Unit Model (2026-12-14)
+
+```text
+[2026-12-14] Keputusan pemilik proyek: OD-08 — menyetujui usulan satu model terpisah untuk setiap `series_id` (kombinasi komoditas, wilayah, dan tingkat harga). Setiap seri dilatih, dievaluasi, dipilih, dan direpresentasikan dengan artefak modelnya sendiri; data dari seri berbeda tidak digabung untuk melatih satu model bersama.
+Keputusan ini menentukan unit model, bukan algoritma tertentu atau klaim performa. OML-06 tetap berstatus usulan di `ml-specification.md`; OD-08 tidak mengubah status keputusan tentang apakah algoritma harus sama atau boleh dipilih per seri.
+Alasan: tiap `series_id` adalah target harga dan distribusi waktu yang berbeda, sehingga pelatihan dan evaluasi terpisah menjaga kecocokan model serta mencegah pencampuran seri.
+Dampak: tiga seri cakupan saat ini menghasilkan tiga jalur pemodelan/artefak terpisah setelah masing-masing lulus Gerbang 1. Tidak ada model yang dilatih dan tidak ada metrik yang dihitung oleh keputusan ini.
+Menggantikan status PENDING dan usulan awal OD-08 pada Ringkasan Keputusan Terbuka serta penanda [USULAN] OD-08 pada `ml-specification.md` §1. Tidak mengubah status OML-06.
+Versi spesifikasi: `ml-specification.md` 0.2.1 -> 0.2.2; `ml_spec_version` pada konfigurasi dan metadata ikut diselaraskan. Tidak mengubah nilai parameter konfigurasi, data, split, fitur, atau protokol evaluasi.
 ```
