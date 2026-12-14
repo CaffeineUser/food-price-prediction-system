@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.30 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.31 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.3), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -618,13 +618,15 @@ JALUR PARALEL:
 ## E4 — Fitur dan split
 
 ### T4.1 — `train features`: Lapisan 2
-- [ ] **T4.1** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.12, T2.13 | **Paralel:** Tidak
+- [x] **T4.1** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T3.12, T2.13 | **Paralel:** Tidak
 - **Tujuan:** `features_<series_id>.csv` dari fungsi fitur yang sama dengan inferensi.
 - **Langkah:** Baca Lapisan 1 → `build_feature_frame` → `make_supervised`; tulis `features_<id>.csv`; catat jumlah baris dibuang dan alasannya (AC-F03.4/05); kolom `any_imputed_in_window` hanya untuk analisis sensitivitas.
 - **Target:** `src/train.py` (stage_features), `data/processed/features_<series_id>.csv`
 - **Output:** Lapisan 2 per seri.
 - **DoD:**
-  - [ ] Tidak ada nilai NaN pada baris yang tersimpan; jumlah dibuang tercatat
+  - [x] Tidak ada nilai NaN pada baris yang tersimpan; jumlah dibuang tercatat
+- **Implementasi:** `train features` membaca Lapisan 1, memvalidasi tanggal harian dan status/provenance harga, lalu menggunakan `make_supervised` (yang memakai `build_feature_frame`) untuk menyusun kolom Lapisan 2 ber-target level sesuai skema data. Hanya target `observed` disimpan; nilai `imputed_ffill` tetap boleh menjadi konteks fitur masa lalu. `any_imputed_in_window` dihitung terpisah dari 30 hari sebelum target dan tidak masuk katalog fitur model. Ringkasan input, baris dibuang per alasan/status, dan baris tersimpan dicatat di log run. CSV ditulis atomik per seri.
+- **Verifikasi (2026-12-14):** tes terarah `.venv` `python -m pytest tests/unit/test_train_features.py tests/unit/test_train_prepare.py tests/unit/test_no_shuffle.py tests/unit/test_import_boundaries.py -v -p no:cacheprovider --basetemp=.pytest-t41-regression-final2` — **13 passed**. Percobaan awal memperbaiki setup direktori fixture dan ekspektasi nama log sebelum rangkaian final lulus. Eksekusi `.venv` `python -m src.train features` — exit code 0; tiga seri menghasilkan masing-masing 1.026 baris, 0 NaN, seluruh target berstatus `observed`. Per seri: 1.075 input; 45 baris observed dibuang karena fitur tidak lengkap; 4 target non-observed dibuang (3 `imputed_ffill`, 1 `source_missing`); total dibuang 49. `git diff --check` bersih.
 
 ### T4.2 — Tetapkan split dan tulis ke `DECISIONS.md` (Gerbang 2)
 - [ ] **T4.2** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T4.1, T2.7 | **Paralel:** Tidak
@@ -1360,3 +1362,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.28 | 2026-12-14 | Clear T2.4 setelah verifikasi T16 serta tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory |
 | 0.2.29 | 2026-12-14 | Tambah pemeriksaan batas arsitektur dan satu implementasi forecasting; inject `Config` untuk mencegah I/O YAML di fungsi inti sesuai keputusan pemilik proyek |
 | 0.2.30 | 2026-12-14 | Clear T2.13: 17 tes leakage dan 738 tes unit lulus; verifikasi OA-01/KK-03 dan rentang `train_price_min/max`; ukur baseline 151 origin sintetis untuk estimasi runtime P5; T09 nyata menunggu P4 dan T12/T13 menunggu artefak P6 |
+| 0.2.31 | 2026-12-14 | Clear T4.1: tambah stage CLI `train features`, keluaran Lapisan 2 per seri dari builder fitur bersama; simpan hanya target observed, log alasan/jumlah baris dibuang, dan flag imputasi untuk sensitivitas; 13 tes terkait lulus; hasil nyata lokal 1.026 baris tanpa NaN per seri |
