@@ -1,8 +1,8 @@
 # Konfigurasi pemodelan — Food Price Prediction System
-# Disalin apa adanya dari docs/ml-specification.md v0.2.2 §13 [USULAN].
+# Disalin apa adanya dari docs/ml-specification.md v0.2.3 §13 [USULAN].
 # Semua ambang berada di sini (NFR-MNT-002). Ubah hanya sebelum Langkah 8 (penguncian) dan catat di data/DECISIONS.md.
 
-ml_spec_version: "0.2.2"
+ml_spec_version: "0.2.3"
 seed: 42
 horizon: 7
 strategy: recursive_one_step

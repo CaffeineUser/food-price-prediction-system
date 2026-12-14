@@ -209,7 +209,7 @@ Catatan implementasi:
 
 ### 4.3 Kebijakan data hilang, kelayakan baris, dan label imputasi **[FINAL v0.2]** (OD-06, OML-02)
 
-**Dasar EDA.** Sumber A memiliki 3 celah (total 4 hari, `0,3721%` dari 1.075 hari kalender) yang **identik pada ketiga komoditas**: `2024-12-25…26` (2 hari), `2025-01-01` (1 hari), `2026-01-01` (1 hari). Celah terpanjang 2 hari; 0 hari Sabtu/Minggu hilang. Tanpa imputasi, `4` hari hilang itu membuang `41` baris pasca-*warm-up* tambahan (jendela 14/30 hari yang ketat), sehingga baris layak turun dari `1.045` menjadi `1.004`. Dengan `ffill(limit=3)` kausal, seluruh `1.045` baris layak (setelah *warm-up* 30 hari, tanggal layak pertama `2024-01-31`) terselamatkan tanpa memakai informasi masa depan.
+**Dasar EDA.** Sumber A memiliki 3 celah (total 4 hari, `0,3721%` dari 1.075 hari kalender) yang **identik pada ketiga komoditas**: `2024-12-25…26` (2 hari), `2025-01-01` (1 hari), `2026-01-01` (1 hari). Celah terpanjang 2 hari; 0 hari Sabtu/Minggu hilang. Tanpa imputasi, `4` hari hilang itu membuang `41` baris pasca-*warm-up* tambahan (jendela 14/30 hari yang ketat), sehingga baris layak turun dari `1.045` menjadi `1.004`. Proyeksi EDA untuk penerapan `ffill(limit=3)` kausal menyelamatkan semua `1.045` tanggal setelah *warm-up* 30 hari; angka tersebut bukan jumlah label Lapisan 2 aktual (lihat OD-06/T4.2).
 
 | Parameter | Nilai | Makna |
 |---|---|---|
@@ -222,11 +222,11 @@ Aturan **[WAJIB]**:
 1. **Kausal.** Imputasi hanya memakai nilai sebelum celah. Dilarang interpolasi, `bfill`, mean/median global (data-spec §9; K5). Tidak ada imputasi setelah observasi terakhir (tidak mengisi ke masa depan); keusangan data di akhir seri ditangani aturan *staleness* (data-spec pola E).
 2. **Per celah, bukan per sel.** `pandas.Series.ffill(limit=3)` akan mengisi **tiga sel pertama** dari celah yang lebih panjang. Itu bertentangan dengan data-spec §7.2 pola C (celah 4–7 hari tidak diisi sama sekali). Implementasi wajib memeriksa panjang celah terlebih dahulu: celah > 3 hari tetap `NaN` seluruhnya. (Pada data aktual celah maksimum 2 hari sehingga perbedaannya tidak muncul, tetapi kode harus benar untuk data yang diperbarui; tes T18.)
 3. **Kelayakan baris.** Sebuah baris latih/evaluasi layak jika **semua 9 fitur katalog dan target non-`NaN`**. Kelayakan dinilai pada **9 fitur penuh** (bukan subset ablasi) agar semua varian ablasi dilatih dan dievaluasi pada **himpunan baris yang identik**. Baris tidak layak **dibuang, tidak diisi**, dan jumlahnya dicatat (AC-F03.4, AC-F03.5).
-4. **Label.** Dari baris layak, baris yang `obs_status`-nya `imputed_ffill` pada tanggal target **dikeluarkan dari label latih** (`exclude_imputed_targets = true`). Nilai imputasi **tetap** boleh muncul sebagai `lag_*`/`rolling_*` baris lain (itu nilai riwayat, bukan label). Pada data aktual: 4 baris label dikeluarkan, semuanya pada blok latih → baris label latih = `731 − 4 = 727` (Bagian 7.2).
+4. **Label.** Dari baris layak, baris yang `obs_status`-nya `imputed_ffill` pada tanggal target **dikeluarkan dari label latih** (`exclude_imputed_targets = true`). Nilai imputasi **tetap** boleh muncul sebagai `lag_*`/`rolling_*` baris lain (itu nilai riwayat, bukan label). Lapisan 2 aktual menyimpan 712 label latih observed per seri: dari 731 hari kalender, empat target berstatus non-observed dikecualikan dan 15 target observed tidak memiliki fitur lengkap setelah celah 2025-01-01 (OD-06/T4.2).
 5. **Mode `diff_lag1`.** Label `y(t) − lag_1(t)` dibentuk hanya jika `y(t)` berstatus `observed`; `lag_1(t)` boleh berupa nilai imputasi.
 6. **Pencatatan.** Jumlah dan persentase hari imputasi, jumlah label yang dikeluarkan, dan jumlah pasangan evaluasi yang dikeluarkan dicatat di laporan dan metadata (`missing_policy`, Bagian 11). Gerbang 1 membatasi imputasi ≤ 10% (`max_pct_imputed`); EDA: 0,37%.
 
-**Konsekuensi yang diakui:** `ffill` menyamarkan volatilitas pada empat tanggal libur dan menghasilkan satu periode tiga hari berharga konstan (Natal 2024: `2024-12-24…26`). Pengaruhnya kecil (0,37% hari) tetapi nyata; dilaporkan pada keterbatasan (Bagian 16).
+**Konsekuensi yang diakui:** `ffill` menyamarkan volatilitas pada tiga tanggal yang benar-benar diimputasi dan menghasilkan satu periode tiga hari berharga konstan (Natal 2024: `2024-12-24…26`). Baris `source_missing` pada `2025-01-01` tidak diimputasi. Pengaruh imputasi kecil (0,37% dari empat tanggal kalender yang hilang) tetapi nyata; dilaporkan pada keterbatasan (Bagian 16).
 
 ### 4.4 Perlakuan fitur per algoritma
 
@@ -300,7 +300,7 @@ Catatan: dengan `lag_1` sebagai fitur, regresi linear cenderung mendekati *rando
 | `random_state` | 42 | tetap |
 | `n_jobs` | -1 | tetap |
 
-18 kombinasi. Ruang pencarian kecil sengaja dipilih: label latih hanya ±727 baris (satu seri), dan tuning berlebih pada validasi pendek menimbulkan *overfitting* ke validasi.
+18 kombinasi. Ruang pencarian kecil sengaja dipilih: label latih hanya ±712 baris (satu seri), dan tuning berlebih pada validasi pendek menimbulkan *overfitting* ke validasi.
 
 ### 5.4 Gradient Boosting Regressor (pembanding)
 
@@ -448,9 +448,9 @@ Misalkan `n_cal` adalah jumlah hari kalender dari tanggal target layak pertama s
 | Validasi | `max(157, 36) = 157` hari |
 | Latih | `1.045 − 157 − 157 = 731` hari (≥ 200 ✔) |
 | Origin per blok validasi / uji | `157 − 6 = 151` (≥ 60 ✔ untuk uji; ≥ 30 ✔ untuk validasi) |
-| Baris label latih setelah mengeluarkan target imputasi | `731 − 4 = 727` |
+| Baris label latih layak pada Lapisan 2 aktual | `712` per seri |
 
-Minimum total (≈ 302 hari target layak) terpenuhi dengan selisih besar. Angka ini adalah **proyeksi EDA**; Langkah 0–2 wajib menghitung ulang dari Lapisan 1/2 dan menghentikan proses jika berbeda dari tabel ini (T20). Catatan: pada data 365 hari porsi uji 15% hanya ≈ 50 hari (tidak cukup), itulah alasan minimum 66 hari; pada data aktual aturan minimum tidak mengikat.
+Minimum total (≈ 302 hari target layak) terpenuhi dengan selisih besar. Jumlah 712 telah diverifikasi dari Lapisan 2 pada T4.2; tanggal dan blok kalender tetap mengikuti OD-07. Setiap perubahan data harus menghitung ulang jumlah ini dan memenuhi minimum yang dikonfigurasi. Catatan: pada data 365 hari porsi uji 15% hanya ≈ 50 hari (tidak cukup), itulah alasan minimum 66 hari; pada data aktual aturan minimum tidak mengikat.
 
 ### 7.3 Garis batas dan asal prediksi **[FINAL v0.2]**
 
@@ -471,7 +471,7 @@ Origin uji:       T ∈ [val_end,   test_end − 7]   (target T+1…T+7 ⊂ blok
 | Origin validasi | `T ∈ [2026-01-30, 2026-06-29]` → 151 origin |
 | Origin uji | `T ∈ [2026-07-06, 2026-12-03]` → 151 origin |
 
-Keempat tanggal imputasi (`2024-12-25`, `2024-12-26`, `2025-01-01`, `2026-01-01`) seluruhnya jatuh pada **blok latih**, sehingga blok validasi dan uji tidak mengandung target imputasi. Blok uji berakhir pada Desember 2026 yang **parsial** (1–10 Des); ini disebutkan di laporan.
+Tiga tanggal yang benar-benar berstatus imputasi (`2024-12-25`, `2024-12-26`, `2026-01-01`) seluruhnya jatuh pada **blok latih**, sehingga blok validasi dan uji tidak mengandung target imputasi. `2025-01-01` memiliki baris sumber `source_missing`, bukan target hasil imputasi, dan juga berada di blok latih. Blok uji berakhir pada Desember 2026 yang **parsial** (1–10 Des); ini disebutkan di laporan.
 
 Aturan:
 
@@ -664,7 +664,7 @@ bundle = {
 
 ```python
 metadata_ml_extra = {
-    "ml_spec_version": "0.2.2",
+    "ml_spec_version": "0.2.3",
     "strategy": "recursive_one_step",
     "horizon": 7,
     "target_mode": "level",                  # atau "diff_lag1"
@@ -730,7 +730,7 @@ Jika waktu proyek tinggal dua minggu, urutan ini tidak diubah; yang dipangkas ad
 Berkas ini belum dibuat (belum ada implementasi); isi berikut adalah kontrak yang harus dipakai saat dibuat pada fase implementasi.
 
 ```yaml
-ml_spec_version: "0.2.2"
+ml_spec_version: "0.2.3"
 seed: 42
 horizon: 7
 strategy: recursive_one_step
@@ -815,15 +815,15 @@ Uji otomatis (`pytest`) berikut harus lulus sebelum Langkah 4 (Gerbang 3) dan te
 | T09 | **Split kronologis** | Maksimum tanggal latih < minimum tanggal validasi < minimum tanggal uji; tidak ada tumpang tindih target |
 | T10 | **Metrik** | MAE/RMSE/MAPE pada contoh kecil sama dengan hitungan manual; kasus `y ≤ eps` ditangani; metrik di Rupiah untuk `diff_lag1` |
 | T11 | **Reproduksibilitas** | Pelatihan diulang dengan seed sama menghasilkan prediksi identik (AC-F04.3) |
-| T12 | **Metadata artefak** | Artefak tanpa kunci wajib ditolak; `feature_names` tak cocok ditolak (AC-F06.4, AC-F13.5); artefak model dengan `train_price_min/max` `null`, tidak berpasangan, `≤ 0`, atau `min > max` ditolak; `ml_spec_version` tercatat `"0.2.2"` |
+| T12 | **Metadata artefak** | Artefak tanpa kunci wajib ditolak; `feature_names` tak cocok ditolak (AC-F06.4, AC-F13.5); artefak model dengan `train_price_min/max` `null`, tidak berpasangan, `≤ 0`, atau `min > max` ditolak; `ml_spec_version` tercatat `"0.2.3"` |
 | T13 | **Muat ulang artefak** | Prediksi sebelum simpan = sesudah muat di proses baru (AC-F06.2) |
 | T14 | **Kecukupan riwayat** | Riwayat < 30 hari atau memuat `NaN` di `T−29…T` ditolak tanpa angka (AC-F07.6) |
 | T15 | **Pagar keluaran** | Model *dummy* yang mengeluarkan nilai ≤ 0 ditolak |
 | T16 | **Anti-shuffle** | Pemindaian kode/uji: tidak ada `shuffle=True`, `train_test_split` acak, `KFold` acak, `oob_score`, atau `n_iter_no_change` pada jalur evaluasi |
 | T17 | **Target imputasi dikecualikan** | Deret sintetis dengan tanggal berstatus `imputed_ffill`: (a) tanggal itu tidak ada di label latih namun nilainya tetap muncul sebagai `lag_*`/`rolling_*` baris lain; (b) pasangan `(T, h)` yang aktualnya imputasi tidak masuk metrik, `n_h` turun sesuai, dan pasangan lain pada origin yang sama tetap dihitung; (c) dengan flag sensitivitas, hasil dengan/tanpa pengecualian berbeda **hanya** bila ada target imputasi dalam blok |
-| T18 | **Imputasi kausal per celah** | (a) celah 1–3 hari diisi dengan observasi terakhir sebelumnya; (b) celah ≥ 4 hari tetap `NaN` **seluruhnya** (bukan 3 sel pertama); (c) tidak ada pengisian setelah observasi terakhir; (d) mengubah nilai setelah suatu celah tidak mengubah nilai pengisinya; (e) pada data aktual: tepat 4 hari imputasi (`2024-12-25`, `2024-12-26`, `2025-01-01`, `2026-01-01`) |
+| T18 | **Imputasi kausal per celah** | (a) celah 1–3 hari diisi dengan observasi terakhir sebelumnya; (b) celah ≥ 4 hari tetap `NaN` **seluruhnya** (bukan 3 sel pertama); (c) tidak ada pengisian setelah observasi terakhir; (d) mengubah nilai setelah suatu celah tidak mengubah nilai pengisinya; (e) pada data aktual Lapisan 1: tiga hari berstatus `imputed_ffill` (`2024-12-25`, `2024-12-26`, `2026-01-01`), sedangkan `2025-01-01` berstatus `source_missing` dan tidak diimputasi |
 | T19 | **Kontrak `ForecastSpec`** | `recursive_forecast` menolak argumen `ModelBundle`/jalur berkas; `ForecastSpec` dengan `feature_names` bukan subset katalog, duplikat, atau `diff_lag1` tanpa `lag_1` ditolak; model dengan subset fitur (tanpa `month` dan/atau `day_of_week`) menerima kolom sesuai urutan `spec.feature_names`; `ModelBundle.to_spec()` memetakan seluruh field termasuk `train_price_min/max`; `train_price_min/max` tidak berpasangan (satu `None`) atau `min > max` atau `min ≤ 0` ditolak; pada `diff_lag1`, `out_of_train_range` dievaluasi terhadap harga rekonstruksi (*dummy* yang mengeluarkan `+Δ` kecil dari `lag_1` di dalam rentang **tidak** ditandai walau `Δ` berada di luar rentang `[min, max]`; *dummy* yang menghasilkan harga rekonstruksi di luar rentang ditandai) |
-| T20 | **Batas split terkunci** | Pada data aktual: `train_end = 2026-01-30`, `val_end = 2026-07-06`, `test_end = 2026-12-10`; blok 731 / 157 / 157 hari; 151 origin validasi dan 151 uji; 727 baris label latih. Perubahan ukuran data membuat uji gagal (memaksa entri keputusan baru) |
+| T20 | **Batas split terkunci** | Pada data aktual: `train_end = 2026-01-30`, `val_end = 2026-07-06`, `test_end = 2026-12-10`; blok 731 / 157 / 157 hari; 151 origin validasi dan 151 uji; 712 baris label latih layak per seri. Perubahan ukuran data mewajibkan verifikasi ulang dan entri keputusan sebelum training |
 
 ---
 
@@ -901,3 +901,4 @@ Status per v0.2 (12 Desember 2026). Catatan lengkap ada di `data/DECISIONS.md`.
 | 0.2.1 | 2026-12-12 | Revisi terarah; algoritma, fitur, tanggal split, hasil EDA, dan dataset **tidak berubah**. (1) **OML-08** dicatat sebagai persetujuan pemilik proyek untuk preprocessing, training, dan evaluasi lokal dalam lingkup eksperimen akademik; dibedakan tegas dari kelulusan Gerbang 0 formal (tetap `NOT VERIFIED`), larangan publikasi/distribusi tetap berlaku (Bagian 0 butir 2, 12 Langkah 0, 17). (2) Kontrak `ForecastSpec`/metadata/`to_spec()`: `train_target_min/max` → **`train_price_min/max`**, berisi rentang harga aktual (Rp) pada label latih termasuk untuk `diff_lag1`; `out_of_train_range` diperiksa terhadap harga rekonstruksi; invarian dan horizon 1–7 dipertegas (Bagian 6.2, 6.4, 11, T19). (3) **`MAE_macro`** didefinisikan sebagai rata-rata MAE H1–H7 untuk satu seri, satu model, satu blok, tanpa pencampuran antarkomoditas; arah bootstrap **`ΔMAE = MAE_model − MAE_naive`**, batas atas CI 95% < 0 = penurunan error (Bagian 8.1, 8.2 butir 3 dan 6, 9.2). (4) **T06** disesuaikan dengan horizon maksimum 7; pemeriksaan langkah ke-8 dihapus (Bagian 14). (5) **Alarm leakage 25%** dipertahankan sebagai heuristik pemicu investigasi; klaim bahwa ACF `delta_1d` membatasi peningkatan model dihapus; alarm bukan bukti leakage (Bagian 10.2, 13) |
 | 0.2.1 (perbaikan konsistensi) | 2026-12-12 | Tanpa perubahan keputusan teknis. (1) Pembuka Bagian 0 butir 2 diselaraskan dengan OML-08: Gerbang 1 wajib `PASS`; Gerbang 0 formal boleh `NOT VERIFIED` hanya dengan persetujuan pemilik proyek, dan itu bukan berarti Gerbang 0 `PASS`. (2) `ml_spec_version` pada contoh metadata dan `ml_config.yaml` → `"0.2.1"`. (3) Contoh `train_price_min/max` memakai placeholder `null` berpasangan; artefak hasil training wajib berisi nilai aktual positif (Bagian 11, T12) |
 | 0.2.2 | 2026-12-14 | Finalisasi OD-08: satu model/artifak terpisah per `series_id`. OML-06 tidak diubah dan tetap berstatus usulan. Selaraskan `ml_spec_version` metadata/config. Tidak ada model yang dilatih atau metrik yang dihitung |
+| 0.2.3 | 2026-12-14 | T4.2: perbarui T20 dan proyeksi label latih dari 727 menjadi 712 per seri berdasarkan Lapisan 2 aktual; pertahankan tanggal OD-07 dan blok kalender 731/157/157. Tidak mengubah parameter model, tanggal batas, atau protokol evaluasi |

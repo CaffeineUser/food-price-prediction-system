@@ -495,3 +495,13 @@ Alasan: menjaga DR-03 (inti forecasting tanpa I/O) sekaligus memastikan inferens
 Menggantikan signature tanpa injeksi konfigurasi pada `docs/ml-specification.md` §6.2 dan `docs/architecture.md` §§3.2, 4.3; alur pemanggilan `docs/architecture.md` §6.2 juga diperbarui. Tidak mengubah aturan horizon, fitur, model, atau keluaran forecasting.
 Dampak: `src/forecasting.py`, pemanggil evaluator, tes T2.5/T2.6/T2.9/T2.12, serta dokumentasi kontrak.
 ```
+
+### T4.2 - Verifikasi split Gerbang 2 (2026-12-14T14:35:01+00:00)
+
+```text
+[2026-12-14] Verifikasi T4.2: config_hash=89f57f4664f607aba3369e41cac8a4d9899f30d4517406e954915f92ed18c2d8; n_cal=1045; batas OD-07 dipertahankan.
+Hasil per seri (calendar days / label Lapisan 2 layak / origin): {"beras_medium__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}, "cabai_merah_keriting__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}, "telur_ayam_ras__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}}.
+Keputusan pemilik proyek: T20 diperbarui dari estimasi 727 menjadi 712 baris label latih per seri, sesuai Lapisan 2 aktual; OD-07 (tanggal 2026-01-30 / 2026-07-06 / 2026-12-10) tidak berubah. Minimum latih, hari evaluasi, dan origin terpenuhi untuk semua seri.
+Menggantikan angka proyeksi 727 pada ml-specification.md bagian 14 T20 dan aritmetika historis OD-06 untuk jumlah label aktual; kebijakan imputasi OD-06 tidak berubah. Entri dicatat sebelum pelatihan pertama.
+Tidak ada model dilatih atau hasil evaluasi model dihitung.
+```
