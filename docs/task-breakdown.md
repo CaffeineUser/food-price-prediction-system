@@ -1,8 +1,8 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.29 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.30 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
-> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
+> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.3), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
 > **Fungsi dokumen:** Daftar pekerjaan utama untuk pengembang atau AI Agent. Dokumen ini **tidak mengubah** spesifikasi; ia memecah `implementation-plan.md` (T0–T9) menjadi task kecil yang dapat dieksekusi dan dilacak. Jika terjadi konflik, dokumen spesifikasi menang dan konflik dicatat di `data/DECISIONS.md`.
 
@@ -442,15 +442,17 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_import_boundaries.py tests/unit/test_single_implementation.py -v -p no:cacheprovider --basetemp=.pytest-t212-architecture-final` — 3 passed. Regression awal menemukan spy evaluator yang belum menerima `cfg`; setelah spy dan cakupan pemindai AST diselaraskan, `.venv` `python -m pytest -p no:cacheprovider --basetemp=.pytest-t212-final-regression` — **759 passed**.
 
 ### T2.13 — **[GERBANG 3]** Validasi inti murni
-- [ ] **T2.13** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T2.3, T2.6, T2.8, T2.11, T2.12 | **Paralel:** Tidak
+- [x] **T2.13** | **Prioritas:** Critical | **Estimasi:** 0,75 jam | **Dependensi:** T2.3, T2.6, T2.8, T2.11, T2.12 | **Paralel:** Tidak
 - **Tujuan:** Gerbang bebas-leakage sebelum model apa pun dievaluasi.
 - **Langkah:** Jalankan `pytest -m leakage` dan `-m unit`; ukur waktu satu evaluasi rekursif sebagai dasar estimasi P5; catat hasil; perbarui `CHANGELOG.md`; KK-03 (setujui `ForecastSpec`) **sudah tercatat disetujui** di `DECISIONS.md` §3–§4 (OA-01); verifikasi saja bahwa implementasi memakai `train_price_min/max`.
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
 - **Output:** Bukti Gerbang 3 dan waktu evaluasi.
 - **DoD:**
-  - [ ] T01–T11 dan T14–T16 lulus; T02 dan T03 (bukti inti) lulus
-  - [ ] T12 dan T13 ditandai menunggu artefak (P6); T09 data nyata menunggu P4
-  - [ ] Waktu satu evaluasi tercatat
+  - [x] T01–T11 dan T14–T16 lulus; T02 dan T03 (bukti inti) lulus
+  - [x] T12 dan T13 ditandai menunggu artefak (P6); T09 data nyata menunggu P4
+  - [x] Waktu satu evaluasi tercatat
+- **Implementasi/verifikasi kontrak:** `pytest -m leakage` dan `pytest -m unit` mencakup T01–T11 dan T14–T16; tes T2.8 membuktikan split T09 sintetis, sementara verifikasi pada data nyata tetap menjadi dependensi P4. T12/T13 tetap menunggu artefak di P6. OA-01/KK-03 di `data/DECISIONS.md` §4 diperiksa dan tetap DISETUJUI/FINAL. `src/forecasting.py`, `src/schemas.py`, serta tes T2.5/T19 menggunakan `train_price_min/max` sebagai rentang harga aktual.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest -m leakage -p no:cacheprovider --basetemp=.pytest-t213-leakage` — **17 passed**, 742 deselected; `.venv` `python -m pytest -m unit -p no:cacheprovider --basetemp=.pytest-t213-unit` — **738 passed**, 21 deselected. Benchmark satu `rolling_origin_eval` sintetis dengan baseline naive, 151 origin dan horizon konfigurasi 7, menghasilkan 1.057 baris forecast dalam **13,689979 detik** (waktu fungsi saja; impor dan setup tidak dihitung). Ini baseline lokal untuk estimasi P5, bukan hasil performa model/data nyata.
 
 ---
 
@@ -1357,3 +1359,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.27 | 2026-12-14 | Clear T2.11 setelah tes T10 hitungan manual, T11 reproduksibilitas RF, dan T16 pemindai AST anti-shuffle lulus |
 | 0.2.28 | 2026-12-14 | Clear T2.4 setelah verifikasi T16 serta tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory |
 | 0.2.29 | 2026-12-14 | Tambah pemeriksaan batas arsitektur dan satu implementasi forecasting; inject `Config` untuk mencegah I/O YAML di fungsi inti sesuai keputusan pemilik proyek |
+| 0.2.30 | 2026-12-14 | Clear T2.13: 17 tes leakage dan 738 tes unit lulus; verifikasi OA-01/KK-03 dan rentang `train_price_min/max`; ukur baseline 151 origin sintetis untuk estimasi runtime P5; T09 nyata menunggu P4 dan T12/T13 menunggu artefak P6 |

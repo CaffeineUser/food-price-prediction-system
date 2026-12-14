@@ -298,6 +298,7 @@ Versi spesifikasi: ml-specification.md 0.2.1.
 Alasan: Menghilangkan ketidaksinkronan kontrak antar dokumen sebelum implementasi (schemas.py, forecasting.py) agar tidak ada dua nama/semantik field. ml-specification.md v0.2.1 menjadi acuan utama.
 Dampak (baris/seri terdampak): Hanya dokumentasi; tidak ada perubahan algoritma, fitur, evaluasi, konfigurasi eksperimen, atau data. Di architecture.md, validasi loading metadata kini menyatakan feature_names = subset terurut katalog (selaras ml-spec v0.2 §6.2/§11) dan memeriksa train_price_min/max.
 Versi spesifikasi: architecture.md (revisi dokumen, tanpa penomoran versi baru), ml-specification.md 0.2.1 (acuan, tidak diubah).
+Verifikasi T2.13 (2026-12-14; tanpa perubahan keputusan): implementasi aktif menggunakan `ForecastSpec.train_price_min/max` untuk menandai harga hasil rekonstruksi di luar rentang, dan tes kontrak memverifikasi semantik tersebut. Status OA-01/KK-03 tetap DISETUJUI/FINAL; pemeriksaan ini bukan keputusan model atau klaim performa.
 ```
 
 ---
