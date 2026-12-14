@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.17 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.19 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -329,7 +329,7 @@ JALUR PARALEL:
 - **Status DoD:** pemeriksaan langsung `src/estimators.py` tidak menemukan parameter terlarang atau proses fitting, tetapi checkbox formal parameter ditahan sampai pemeriksaan T2.11/T16 dilaksanakan.
 
 ### T2.5 — `forecasting.py`: `recursive_forecast`
-- [ ] **T2.5** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T2.2, T2.4 | **Paralel:** Tidak
+- [x] **T2.5** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T2.2, T2.4 | **Paralel:** Tidak
 - **Tujuan:** Satu-satunya implementasi prediksi rekursif 7 hari (AP-01, AC-F07.3).
 - **Langkah:**
   1. Signature `recursive_forecast(history, spec: ForecastSpec, horizon=7) -> ForecastResult` (OA-01; KK-03 **disetujui**, ml-spec v0.2.1 §6.2).
@@ -341,11 +341,14 @@ JALUR PARALEL:
 - **Target:** `src/forecasting.py`
 - **Output:** `ForecastResult` (tanggal, nilai, flag, metadata).
 - **DoD:**
-  - [ ] Tidak ada I/O berkas; tidak mengimpor `joblib`/`gradio`/`matplotlib` (DR-03)
-  - [ ] Menerima `ForecastSpec`, bukan `ModelBundle` atau jalur (DR-04)
-  - [ ] `out_of_train_range` pada `diff_lag1` dihitung dari harga rekonstruksi, bukan delta (ml-spec T19)
-  - [ ] `horizon` di luar 1–7 ditolak tanpa angka
-  - [ ] Hasil identik bila dipanggil ulang (determinisme)
+  - [x] Tidak ada I/O berkas; tidak mengimpor `joblib`/`gradio`/`matplotlib` (DR-03)
+  - [x] Menerima `ForecastSpec`, bukan `ModelBundle` atau jalur (DR-04)
+  - [x] `out_of_train_range` pada `diff_lag1` dihitung dari harga rekonstruksi, bukan delta (ml-spec T19)
+  - [x] `horizon` di luar 1–7 ditolak tanpa angka
+  - [x] Hasil identik bila dipanggil ulang (determinisme)
+
+- **Implementasi:** `src/forecasting.py` memvalidasi riwayat dan spec, membuat forecast rekursif memakai `build_feature_frame`, membatasi lookback, menandai lonjakan/rentang harga training, dan menolak hasil nonpositif/nonterhingga.
+- **Verifikasi (2026-12-14):** `python -m pytest tests/unit/test_forecasting_t25.py -v -p no:cacheprovider --basetemp=.pytest-t25-focused-final` (`.venv`) ? 8 passed. Mencakup range `diff_lag1` pada harga rekonstruksi, harga di atas rentang latih ditandai, horizon 0/8/negatif/non-integer/bool ditolak, dan hasil panggilan ulang identik. Smoke test `Lag1PlusOne` pada riwayat 1?40 juga menghasilkan `(41.0, 42.0, 43.0, 44.0, 45.0, 46.0, 47.0)`.
 
 ### T2.6 — Tes forecasting (T03, T04, T05, T06, T07, T08, T14, T15)
 - [ ] **T2.6** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5 | **Paralel:** Tidak
@@ -1321,3 +1324,6 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.14 | 2026-12-14 | Selesaikan T2.1 dengan fixture reusable untuk tren, random walk seeded dari konfigurasi, gap NaN terkontrol, dan tiga dummy predictor; tambah dokumentasi serta tujuh tes unit. Tidak mengubah produksi atau dependensi |
 | 0.2.15 | 2026-12-14 | Selesaikan T2.2 dengan satu modul feature engineering kausal, katalog sembilan fitur dan make_supervised untuk mode level/diff_lag1; jumlah baris tak layak dilaporkan. Tambah sepuluh tes unit; tidak ada I/O atau dependensi baru |
 | 0.2.16 | 2026-12-14 | Selesaikan T2.3 dengan tes T01/T02 anti-leakage bertanda `leakage`; T02 lulus pada implementasi asli dan gagal pada mutasi yang menghapus shift sebelum rolling. Tidak mengubah produksi |
+| 0.2.17 | 2026-12-14 | Implementasi awal T2.5; verifikasi tertunda karena interpreter awal tidak memiliki PyYAML |
+| 0.2.18 | 2026-12-14 | Smoke test T2.5 berhasil melalui Python virtual environment proyek |
+| 0.2.19 | 2026-12-14 | Clear T2.5 setelah delapan tes terarah membuktikan perilaku rentang harga, validasi horizon, dan determinisme |
