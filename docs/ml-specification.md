@@ -1,9 +1,9 @@
 # ML Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.2 (difinalisasi berdasarkan `eda-report.md` dan keputusan OD-08; **belum ada model yang dilatih dan belum ada metrik model yang dihitung**)
+> **Status:** Spesifikasi v0.2.3 (difinalisasi berdasarkan `eda-report.md` dan keputusan OD-08; **belum ada model yang dilatih dan belum ada metrik model yang dihitung**)
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.1), `eda-report.md` (EDA 2026-12-11), `architecture.md` (§4.3, OA-01), `data/DECISIONS.md`
-> **Tanggal penyusunan:** 11 Desember 2026 (v0.1) · **Revisi v0.2:** 12 Desember 2026 · **Revisi v0.2.1:** 12 Desember 2026 · **Revisi v0.2.2:** 14 Desember 2026
+> **Tanggal penyusunan:** 11 Desember 2026 (v0.1) · **Revisi v0.2:** 12 Desember 2026 · **Revisi v0.2.1:** 12 Desember 2026 · **Revisi v0.2.2:** 14 Desember 2026 · **Revisi v0.2.3:** 14 Desember 2026
 > **Fungsi dokumen:** Kontrak pemodelan. Menjelaskan bagaimana model prediksi harga pangan harian harus dikembangkan, dievaluasi, dipilih, dan dipakai pada inferensi. Seluruh kode `src/feature_engineering.py`, `src/train.py`, `src/evaluate.py`, dan `src/forecasting.py` harus mengikuti dokumen ini. Jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan di `data/DECISIONS.md`.
 
 **Konvensi penanda** (sama dengan `data-specification.md`, ditambah **[FINAL v0.2]**):
@@ -379,10 +379,12 @@ class ForecastResult:
     algorithm: str
     target_mode: str
 
-def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7) -> ForecastResult:
+def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7, *, cfg: Config) -> ForecastResult:
     """history: harga aktual SAMPAI T saja (indeks harian kontinu). Tidak dimodifikasi.
-    horizon: 1..7 (default 7)."""
+    horizon: 1..7 (default 7). cfg diinjeksi oleh pemanggil; fungsi tidak membaca YAML."""
 ```
+
+`Config` yang sama dengan konfigurasi efektif proses harus diinjeksi saat pemanggilan. `forecasting.py` tidak memuat konfigurasi sendiri atau melakukan I/O; batas horizon, kebutuhan riwayat, dan pagar prediksi diambil dari objek tersebut.
 
 Aturan kontrak:
 

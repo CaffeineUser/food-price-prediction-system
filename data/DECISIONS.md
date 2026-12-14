@@ -485,3 +485,12 @@ Menggantikan pernyataan “kriteria V14 tetap pending” pada entri T3.6 (2026-1
 Dampak: tiga seri saat ini dievaluasi per seri; laporan terakhir memberi Gate PASS untuk beras medium, cabai merah keriting, dan telur ayam ras. Cabai tetap memiliki WARN V14 yang sudah ditinjau; ketiganya memiliki V18 not_evaluated/WARN karena pembandingan otomatis tidak tersedia. Tidak ada model dilatih atau metrik model dihitung. Tidak ada perubahan data/raw atau manifest.
 Versi spesifikasi: `docs/data-specification.md` 0.2.4 -> 0.2.5; `task-breakdown.md` 0.2.12 -> 0.2.13.
 ```
+
+### DR-03 / Forecast configuration injection (2026-12-14)
+
+```text
+[2026-12-14] Keputusan pemilik proyek: forecasting menerima konfigurasi efektif melalui argumen keyword-only `cfg: Config`; `recursive_forecast(history, spec, horizon=7, *, cfg)` tidak membaca YAML atau memuat konfigurasi secara mandiri. Evaluator meneruskan objek konfigurasi yang sama yang dipakai menghitung horizon evaluasi.
+Alasan: menjaga DR-03 (inti forecasting tanpa I/O) sekaligus memastikan inferensi memakai konfigurasi yang diberikan pemanggil, bukan membaca ulang konfigurasi saat prediksi. Keputusan dipilih pemilik proyek setelah konflik antara DR-03 dan implementasi load_config() ditemukan saat T2.12.
+Menggantikan signature tanpa injeksi konfigurasi pada `docs/ml-specification.md` §6.2 dan `docs/architecture.md` §§3.2, 4.3; alur pemanggilan `docs/architecture.md` §6.2 juga diperbarui. Tidak mengubah aturan horizon, fitur, model, atau keluaran forecasting.
+Dampak: `src/forecasting.py`, pemanggil evaluator, tes T2.5/T2.6/T2.9/T2.12, serta dokumentasi kontrak.
+```

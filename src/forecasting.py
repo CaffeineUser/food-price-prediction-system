@@ -5,19 +5,21 @@ import math
 
 import pandas as pd
 
-from src.config import load_config
+from src.config import Config
 from src.errors import FeatureUnavailableError, ForecastGuardError, InsufficientHistoryError
 from src.feature_engineering import MAX_LOOKBACK, build_feature_frame
 from src.schemas import ForecastResult, ForecastSpec
 
 
-def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7) -> ForecastResult:
+def recursive_forecast(history: pd.Series, spec: ForecastSpec, horizon: int = 7, *, cfg: Config) -> ForecastResult:
     """Forecast up to seven calendar days recursively from observed history."""
     if not isinstance(spec, ForecastSpec):
         raise TypeError("spec harus berupa ForecastSpec")
-    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= 7:
+    if not isinstance(cfg, Config):
+        raise TypeError("cfg harus berupa Config")
+    max_horizon = int(cfg.ml["horizon"])
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= max_horizon:
         raise ValueError("horizon harus bilangan bulat antara 1 dan 7")
-    cfg = load_config()
     min_days = int(cfg.data_spec["inference"]["min_history_days"])
     if not isinstance(history, pd.Series) or not isinstance(history.index, pd.DatetimeIndex):
         raise TypeError("history harus berupa Series dengan DatetimeIndex")

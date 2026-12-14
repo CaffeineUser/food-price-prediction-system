@@ -3,13 +3,19 @@ import pandas as pd
 import pytest
 
 from src.errors import ForecastGuardError, FeatureUnavailableError, InsufficientHistoryError
+from src.config import load_config
 from src.feature_engineering import FEATURE_NAMES, build_feature_frame
-from src.forecasting import recursive_forecast
+from src.forecasting import recursive_forecast as _recursive_forecast
 from src.schemas import ForecastSpec
 from tests.fixtures.synthetic import Lag1PlusOne, Lag7Value, NegativeOutput, linear_trend
 
 
 pytestmark = [pytest.mark.unit, pytest.mark.leakage]
+_CFG = load_config()
+
+
+def recursive_forecast(*args, **kwargs):
+    return _recursive_forecast(*args, cfg=_CFG, **kwargs)
 
 
 def spec(estimator, mode="level"):

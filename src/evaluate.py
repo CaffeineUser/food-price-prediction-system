@@ -58,7 +58,7 @@ def rolling_origin_eval(
     for origin in origin_dates:
         history = price.loc[:origin]
         try:
-            result = forecasting.recursive_forecast(history, spec, horizon=horizon)
+            result = forecasting.recursive_forecast(history, spec, horizon=horizon, cfg=cfg)
         except (InsufficientHistoryError, FeatureUnavailableError):
             excluded_origins += 1
             continue
