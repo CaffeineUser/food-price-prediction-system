@@ -17,6 +17,7 @@ import pandas as pd
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import DataValidationError, GateFailedError, OfflineError
+from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
     add_gap_length_and_segments,
     classify_gap_patterns,
@@ -280,6 +281,23 @@ def _write_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
             temp_path.unlink()
 
 
+def _write_features_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
+    """Write one deterministic Layer 2 CSV without exposing a partial file."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", delete=False,
+                                         dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp") as stream:
+            temp_path = Path(stream.name)
+            frame.to_csv(stream, index=False, encoding="utf-8", lineterminator="\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, destination)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -336,6 +354,109 @@ def stage_prepare(context: RunContext) -> QualityReport:
     return report
 
 
+def stage_features(context: RunContext) -> dict[str, dict[str, Any]]:
+    """Build observed-target Layer 2 tables using the shared causal feature builder."""
+    logger = context.logger
+    logger.info("run_id=%s seed=%s stage=features", context.run_id, context.seed)
+    try:
+        layer1 = pd.read_csv(context.prices_clean_path, dtype={"date": "string", "series_id": "string",
+                                                               "obs_status": "string"}, encoding="utf-8")
+    except (OSError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise DataValidationError("Lapisan 1 tidak dapat dibaca untuk membangun fitur.", code="E-FEATURES-INPUT",
+                                  log_detail=str(exc)) from exc
+
+    required = {"date", "price_idr", "obs_status", "is_imputed", "series_id"}
+    missing_columns = sorted(required - set(layer1.columns))
+    if missing_columns:
+        raise DataValidationError("Skema Lapisan 1 tidak lengkap untuk membangun fitur.",
+                                  code="E-FEATURES-INPUT", log_detail=f"missing columns={missing_columns}")
+    allowed_statuses = {"observed", "imputed_ffill", "missing", "source_missing", "invalid_removed"}
+    status_values = layer1["obs_status"].astype("string").str.strip()
+    if status_values.isna().any() or not status_values.isin(allowed_statuses).all():
+        raise DataValidationError("Status observasi Lapisan 1 tidak valid.", code="E-FEATURES-INPUT")
+    series_values = layer1["series_id"].astype("string").str.strip()
+    if series_values.isna().any() or series_values.eq("").any():
+        raise DataValidationError("Lapisan 1 memuat series_id kosong.", code="E-FEATURES-INPUT")
+
+    dates = pd.to_datetime(layer1["date"], format="%Y-%m-%d", errors="coerce")
+    if dates.isna().any():
+        raise DataValidationError("Lapisan 1 memuat tanggal yang tidak valid.", code="E-FEATURES-INPUT")
+    raw_prices = layer1["price_idr"]
+    prices = pd.to_numeric(raw_prices, errors="coerce")
+    if (raw_prices.notna() & prices.isna()).any():
+        raise DataValidationError("Lapisan 1 memuat harga non-numerik.", code="E-FEATURES-INPUT")
+    layer1 = layer1.assign(date=dates, series_id=series_values, obs_status=status_values, price_idr=prices)
+
+    imputed_text = layer1["is_imputed"].astype("string").str.casefold()
+    imputed_flags = imputed_text.map({"true": True, "false": False})
+    expected_imputed = layer1["obs_status"].eq("imputed_ffill")
+    if imputed_flags.isna().any() or not imputed_flags.eq(expected_imputed).all():
+        raise DataValidationError("Status imputasi Lapisan 1 tidak konsisten.", code="E-FEATURES-INPUT")
+    has_price = layer1["obs_status"].isin({"observed", "imputed_ffill"})
+    invalid_price_status = (has_price & (layer1["price_idr"].isna() | layer1["price_idr"].le(0))) | (
+        ~has_price & layer1["price_idr"].notna())
+    if invalid_price_status.any():
+        raise DataValidationError("Harga Lapisan 1 tidak konsisten dengan status observasi.",
+                                  code="E-FEATURES-INPUT")
+
+    output_columns = ["date", "target", *FEATURE_NAMES, "any_imputed_in_window"]
+    pending_outputs: list[tuple[str, pd.DataFrame, dict[str, Any]]] = []
+    for series_id, group in layer1.groupby("series_id", sort=True):
+        group = group.sort_values("date", kind="mergesort")
+        date_index = pd.DatetimeIndex(group["date"], name="date")
+        if (not date_index.is_unique or not date_index.is_monotonic_increasing
+                or not date_index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()):
+            raise DataValidationError("Tanggal Lapisan 1 harus unik dan kontinu harian per seri.",
+                                      code="E-FEATURES-INPUT", log_detail=f"series_id={series_id}")
+
+        price = pd.Series(group["price_idr"].to_numpy(dtype="float64"), index=date_index, name="price_idr")
+        status = pd.Series(group["obs_status"].astype(str).to_numpy(), index=date_index, name="obs_status")
+        # Layer 2 defines target as the price at date t; diff_lag1 remains a later candidate transform.
+        supervised, dropped_incomplete = make_supervised(price, "level")
+        target_status = status.reindex(supervised.index)
+        observed_rows = target_status.eq("observed")
+        non_observed_status = status.loc[~status.eq("observed")]
+        dropped_status = non_observed_status.value_counts().sort_index().astype(int).to_dict()
+        eligible = supervised.loc[observed_rows].copy()
+        if eligible.empty:
+            raise DataValidationError("Tidak ada target observasi layak setelah pembuatan fitur.",
+                                      code="E-FEATURES-EMPTY", log_detail=f"series_id={series_id}")
+
+        imputed_window = (status.eq("imputed_ffill").astype("int8").shift(1)
+                          .rolling(MAX_LOOKBACK, min_periods=MAX_LOOKBACK).max())
+        output = eligible.copy()
+        output.insert(0, "date", output.index.strftime("%Y-%m-%d"))
+        output["any_imputed_in_window"] = imputed_window.reindex(eligible.index).astype(bool).to_numpy()
+        output = output.loc[:, output_columns].reset_index(drop=True)
+        if output.isna().any().any():
+            raise DataValidationError("Lapisan 2 masih memuat NaN setelah penyaringan.",
+                                      code="E-FEATURES-NAN", log_detail=f"series_id={series_id}")
+
+        dropped_non_observed = int(len(non_observed_status))
+        dropped_observed_incomplete = int(status.eq("observed").sum() - len(eligible))
+        dropped_rows = int(len(group) - len(eligible))
+        summary: dict[str, Any] = {
+            "input_rows": int(len(group)),
+            "dropped_rows": dropped_rows,
+            "dropped_observed_target_incomplete_features": dropped_observed_incomplete,
+            "dropped_non_observed_target": dropped_non_observed,
+            "dropped_target_status": dropped_status,
+            "saved_rows": int(len(output)),
+        }
+        if len(supervised) + int(dropped_incomplete) != len(group) or dropped_rows != (
+            dropped_observed_incomplete + dropped_non_observed
+        ):
+            raise DataValidationError("Rekonsiliasi jumlah baris fitur gagal.",
+                                      code="E-FEATURES-COUNT", log_detail=f"series_id={series_id}")
+        pending_outputs.append((str(series_id), output, summary))
+
+    for series_id, output, summary in pending_outputs:
+        destination = context.processed_dir / f"features_{series_id}.csv"
+        _write_features_csv_atomic(output, destination)
+        logger.info("features series_id=%s counts=%s output=%s", series_id, summary, destination.name)
+    return {series_id: summary for series_id, _, summary in pending_outputs}
+
+
 def _close_context(context: RunContext | None) -> None:
     if context is None:
         return
@@ -349,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline data preparation and model-training stages.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare", help="validate raw data and prepare Layer 1")
+    commands.add_parser("features", help="build Layer 2 features from prepared Layer 1")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -356,10 +478,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "prepare":
             stage_prepare(context)
             return 0
+        if args.command == "features":
+            stage_features(context)
+            return 0
         return 0
     except OfflineError as exc:
         if context is not None:
-            context.logger.error("prepare failed code=%s message=%s detail=%s", exc.code,
+            context.logger.error("%s failed code=%s message=%s detail=%s", args.command, exc.code,
                                  exc.user_message, exc.log_detail)
         print(f"{exc.code}: {exc.user_message}", file=sys.stderr)
         return exc.exit_code

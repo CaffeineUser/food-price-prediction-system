@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-14
+- **T4.1 Lapisan 2:** implementasikan `python -m src.train features` untuk membangun CSV fitur per seri melalui builder kausal bersama; target tersimpan hanya `observed`, imputasi tetap dapat menjadi konteks, dan hitungan eksklusi dicatat. Verifikasi: 13 tes terkait lulus; eksekusi lokal menghasilkan 1.026 baris tanpa NaN untuk masing-masing dari tiga seri. Keluaran berada di `data/processed/` yang diabaikan Git.
 - **T2.13 Gerbang 3:** leakage 17/17 dan unit 738/738 lulus untuk T01–T11 serta T14–T16; verifikasi kontrak `train_price_min/max` konsisten dengan OA-01/KK-03. Benchmark sintetis naive, 151 origin × horizon 7: 1.057 baris dalam 13,689979 detik sebagai baseline estimasi P5, bukan klaim performa model. T09 pada data nyata menunggu P4; T12/T13 menunggu artefak P6.
 - **T2.12 architecture boundaries:** tegakkan batas impor/I/O dengan pemeriksaan AST dan buktikan evaluator memakai satu recursive forecaster. Forecasting menerima `Config` melalui injection agar tetap tanpa pembacaan YAML; keputusan kontraknya tercatat di `data/DECISIONS.md`. Verifikasi: 3 tes arsitektur dan 759 tes regression lulus.
 - **T2.4 estimator DoD clearance:** lengkapi verifikasi formal parameter terlarang setelah T2.11/T16; tes runtime memastikan OOB dan early stopping tidak aktif pada estimator factory. Verifikasi: 12 tes estimator dan anti-shuffle lulus.
