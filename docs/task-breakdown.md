@@ -1,8 +1,8 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.9 (direkonsiliasi terhadap kondisi aktual pada 2026-12-13: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.10` selesai; fase P0 `src/`/`venv`, `T3.11`–`T3.12`, dan pemodelan belum dikerjakan).
+> **Status:** v0.2.11 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai** menghasilkan `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, dan `data/reports/eda/metrics/`; `T3.1`–`T3.11` selesai; OD-02, OD-05, dan OD-08 ditetapkan; `T3.12` masih pending).
 > **Dokumen induk:** `project-overview.md`
-> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2), `ml-specification.md` (v0.1), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
+> **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.4), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
 > **Fungsi dokumen:** Daftar pekerjaan utama untuk pengembang atau AI Agent. Dokumen ini **tidak mengubah** spesifikasi; ia memecah `implementation-plan.md` (T0–T9) menjadi task kecil yang dapat dieksekusi dan dilacak. Jika terjadi konflik, dokumen spesifikasi menang dan konflik dicatat di `data/DECISIONS.md`.
 
@@ -528,7 +528,7 @@ JALUR PARALEL:
 - **DoD:**
   - [x] Dua kali jalan dari raw yang sama menghasilkan berkas identik (AC-F02.1)
   - [x] Tidak ada berkas Lapisan 1 baru bila Gerbang gagal
-- **Catatan implementasi/verifikasi:** `python -m src.train prepare` memverifikasi manifest, memproses seri target, menjalankan Quality V01–V18, menulis quality report per seri, lalu hanya menyimpan CSV Layer 1 setelah gate PASS. CSV diurutkan `series_id,date`, UTF-8 tanpa indeks, dan ditulis atomik. Jalur determinisme serta penolakan tulis saat gate gagal dites. Pada raw proyek saat ini prepare berakhir exit 2 karena V14 tetap `not_evaluated`; ketiga report tersimpan dan `prices_long_clean.csv` tidak dibuat. OD-05/V16 tetap pending. PIHPS V18 tetap `not_evaluated`: data mentah seperti `12,050` diparse sebagai desimal oleh aturan umum, sedangkan `harga_rp_kg` hasil akuisisi bernilai `12050`; penafsiran sumber belum diputuskan dan nilai pembanding tidak dipakai.
+- **Catatan implementasi/verifikasi:** `python -m src.train prepare` memverifikasi manifest, memproses seri target, menjalankan Quality V01–V18, menulis quality report per seri, lalu hanya menyimpan CSV Layer 1 setelah gate PASS. CSV diurutkan `series_id,date`, UTF-8 tanpa indeks, dan ditulis atomik. Jalur determinisme serta penolakan tulis saat gate gagal dites. Pada raw proyek saat ini prepare berakhir exit 2 karena V14 tetap `not_evaluated`; ketiga report tersimpan dan `prices_long_clean.csv` tidak dibuat. **Catatan saat T3.8 dijalankan:** OD-05/V16 masih pending dan kemudian ditetapkan pada T3.11. PIHPS V18 tetap `not_evaluated`: data mentah seperti `12,050` diparse sebagai desimal oleh aturan umum, sedangkan `harga_rp_kg` hasil akuisisi bernilai `12050`; penafsiran sumber belum diputuskan dan nilai pembanding tidak dipakai.
 
 ## E3.4 — Validasi dan keputusan
 
@@ -547,19 +547,20 @@ JALUR PARALEL:
 - **Tujuan:** Pemeriksaan manual sekali per seri (`data-spec` §8.2) dan pelaksanaan `docs/eda-plan.md`.
 - **Langkah:** Plot seri penuh, per tahun, histogram; cek acak ≥ 20 titik (stratifikasi per tahun) terhadap tampilan situs sumber; tinjau 10 lonjakan terbesar, V12/V13/V14, dan 10 celah terpanjang; bandingkan secara deskriptif terhadap PIHPS BI (bukan *ground truth*, tanpa penggabungan); tandai Desember 2026 sebagai periode parsial. EDA dijalankan *read-only* di notebook **tanpa logika produksi** (DR-06).
 - **Target:** `notebooks/exploratory_analysis.ipynb`, `scripts/eda.py`, `docs/eda-report.md`, `data/reports/eda/figures/`, `data/reports/eda/metrics/`
-- **Output:** Temuan EDA dan grafik/metrik terdokumentasi pada lokasi baku (`VIZ-01`–`VIZ-07`, 16 berkas metrik, dan `63/63` titik spot-check `MATCH`). *(OD-06 telah final pada 2026-12-12: `ffill(limit=3)` kausal per celah dan `nan_tolerance_in_window=0`; T3.11 tetap menangani OD-02/OD-05.)*
+- **Output:** Temuan EDA dan grafik/metrik terdokumentasi pada lokasi baku (`VIZ-01`–`VIZ-07`, 16 berkas metrik, dan `63/63` titik spot-check `MATCH`). *(OD-06 telah final pada 2026-12-12: `ffill(limit=3)` kausal per celah dan `nan_tolerance_in_window=0`; T3.11 menangani OD-02/OD-05/OD-08.)*
 - **DoD:**
   - [x] Temuan (breakpoint V14, plateau V13, lonjakan nyata V12 vs salah input, Desember 2026 parsial, spot-check 21 tanggal / 63 poin) tercatat per seri pada `docs/eda-report.md`
   - [x] Hash `sha256` berkas `data/raw/` tidak berubah sebelum dan sesudah EDA (`scripts/verify_raw_manifest.py`: `PASS (7 file(s) verified)`)
 
-### T3.11 — Keputusan data final (OD-02, OD-05; OD-06 sudah ditetapkan)
-- [ ] **T3.11** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.7, T3.10 | **Paralel:** Tidak
+### T3.11 — Keputusan data final (OD-02, OD-05, OD-08; OD-06 sudah ditetapkan)
+- [x] **T3.11** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.7, T3.10 | **Paralel:** Tidak
 - **Tujuan:** Mengunci keputusan data **sebelum melihat metrik model**.
-- **Langkah:** Tetapkan cakupan wilayah final (OD-02/OD-08) dan ambang usia data (OD-05); OD-06 telah ditetapkan pada 2026-12-12 dan tidak menunggu T3.11. Catat keputusan baru di `DECISIONS.md` dengan format data-spec §12; bila sebagian komoditas gagal Gerbang 1, **revisi ruang lingkup eksplisit di `project-overview.md`**.
+- **Langkah:** Tetapkan cakupan wilayah final (OD-02), unit model (OD-08), dan ambang usia data (OD-05); OD-06 telah ditetapkan pada 2026-12-12 dan tidak menunggu T3.11. Catat keputusan baru di `DECISIONS.md` dengan format data-spec §12; bila sebagian komoditas gagal Gerbang 1, **revisi ruang lingkup eksplisit di `project-overview.md`**.
 - **Target:** `data/DECISIONS.md`, `docs/project-overview.md`
 - **Output:** Keputusan data terkunci.
 - **DoD:**
-  - [ ] OD-02 dan OD-05 berstatus ditetapkan dengan alasan; OD-06 sudah ditetapkan (lihat `data/DECISIONS.md`)
+  - [x] OD-02, OD-05, dan OD-08 berstatus ditetapkan dengan alasan; OD-06 sudah ditetapkan (lihat `data/DECISIONS.md`)
+- **Catatan implementasi/verifikasi:** OD-02 ditetapkan sebagai Sumatera Utara sejak T1.5. Pemilik proyek menyetujui OD-05 pada 2026-12-14: PASS ≤ 7 hari, WARN > 7 sampai 30 hari, BLOCK > 30 hari; V16 memakai umur terhadap `retrieved_at` WIB dan inference terhadap tanggal kini WIB. V16 dan tes batasnya telah diperbarui; konfigurasi 7/30 tidak berubah. Pemilik proyek juga menetapkan OD-08 pada 2026-12-14: satu model terpisah per `series_id`, dengan algoritma dapat dipilih berbeda per seri mengikuti OML-06. Ketiga seri tetap dalam cakupan karena laporan Gerbang 1 terakhir semuanya berhenti pada V14 `not_evaluated`; tidak ada hasil parsial yang membenarkan pengurangan cakupan. Semua keputusan T3.11 terdokumentasi; belum ada model dilatih atau metrik dihitung.
 
 ### T3.12 — **[GERBANG 1]** Validasi kualitas data
 - [ ] **T3.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T3.8, T3.9, T3.10, T3.11 | **Paralel:** Tidak
@@ -1302,3 +1303,5 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.7 | 2026-12-13 | Penyelesaian T3.3: parsing harga eksplisit dengan peringatan pola, mapping casefold berbasis tabel tanpa menimpa label sumber, serta filter scope berbasis ID dengan laporan jumlah. Tes unit; tidak ada perubahan mapping, konfigurasi, raw data, dependensi, atau urutan |
 | 0.2.8 | 2026-12-13 | Penyelesaian T3.4: deduplikasi provenance, invalidasi harga nonpositif, penandaan outlier harian berurutan, validasi keunikan, dan `step_log`; 520 tes lulus; raw manifest PASS |
 | 0.2.9 | 2026-12-13 | Penyelesaian T3.9: tambah CSV fixture kecil dengan bulan Indonesia, bukti batas imputasi OD-06 dan guard anti-leakage T16 untuk preprocessing; 435 tes fokus dan 674 tes regresi lulus; raw manifest PASS |
+| 0.2.10 | 2026-12-14 | T3.11: rekam persetujuan OD-05 7/30 hari dan aktifkan evaluasi V16 serta cakupan inference yang sama |
+| 0.2.11 | 2026-12-14 | Tuntaskan T3.11 setelah persetujuan OD-08: satu model per `series_id`; selaraskan keputusan, spesifikasi ML, gambaran proyek, dan DoD |

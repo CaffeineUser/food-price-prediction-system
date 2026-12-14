@@ -1,9 +1,9 @@
 # ML Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.1 (difinalisasi berdasarkan `eda-report.md`, dengan koreksi terarah v0.2.1; **belum ada model yang dilatih dan belum ada metrik model yang dihitung**)
+> **Status:** Spesifikasi v0.2.2 (difinalisasi berdasarkan `eda-report.md` dan keputusan OD-08; **belum ada model yang dilatih dan belum ada metrik model yang dihitung**)
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.1), `eda-report.md` (EDA 2026-12-11), `architecture.md` (§4.3, OA-01), `data/DECISIONS.md`
-> **Tanggal penyusunan:** 11 Desember 2026 (v0.1) · **Revisi v0.2:** 12 Desember 2026 · **Revisi v0.2.1:** 12 Desember 2026
+> **Tanggal penyusunan:** 11 Desember 2026 (v0.1) · **Revisi v0.2:** 12 Desember 2026 · **Revisi v0.2.1:** 12 Desember 2026 · **Revisi v0.2.2:** 14 Desember 2026
 > **Fungsi dokumen:** Kontrak pemodelan. Menjelaskan bagaimana model prediksi harga pangan harian harus dikembangkan, dievaluasi, dipilih, dan dipakai pada inferensi. Seluruh kode `src/feature_engineering.py`, `src/train.py`, `src/evaluate.py`, dan `src/forecasting.py` harus mengikuti dokumen ini. Jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan di `data/DECISIONS.md`.
 
 **Konvensi penanda** (sama dengan `data-specification.md`, ditambah **[FINAL v0.2]**):
@@ -43,7 +43,7 @@ Bagian ini mengikat siapa pun (manusia atau AI) yang mengimplementasikan dokumen
 | Aspek | Keputusan |
 |---|---|
 | Jenis masalah | Regresi deret waktu univariat dengan fitur lag/rolling/kalender (supervised, satu seri per model) |
-| Unit model | Satu model per `series_id` = komoditas × wilayah × tingkat harga (OD-08, **[USULAN]**) → 3 seri: Beras Medium, Cabai Merah Keriting, Telur Ayam Ras (Sumatera Utara, konsumen, Rp/kg) |
+| Unit model | Satu model terpisah per `series_id` = komoditas × wilayah × tingkat harga (OD-08, **FINAL**) → 3 seri saat ini: Beras Medium, Cabai Merah Keriting, Telur Ayam Ras (Sumatera Utara, konsumen, Rp/kg). Strategi algoritma mengikuti OML-06 yang masih berstatus usulan. |
 | Target pelatihan | Harga hari *t* (`price_idr`), diprediksi dari informasi sampai hari *t−1* |
 | Keluaran aplikasi | 7 estimasi harian untuk *T+1 … T+7*, dengan *T* = observasi terakhir |
 | Data hilang | `ffill(limit=3)` kausal (per celah), `nan_tolerance_in_window = 0` **[FINAL v0.2]** (Bagian 4.3) |
@@ -662,7 +662,7 @@ bundle = {
 
 ```python
 metadata_ml_extra = {
-    "ml_spec_version": "0.2.1",
+    "ml_spec_version": "0.2.2",
     "strategy": "recursive_one_step",
     "horizon": 7,
     "target_mode": "level",                  # atau "diff_lag1"
@@ -728,7 +728,7 @@ Jika waktu proyek tinggal dua minggu, urutan ini tidak diubah; yang dipangkas ad
 Berkas ini belum dibuat (belum ada implementasi); isi berikut adalah kontrak yang harus dipakai saat dibuat pada fase implementasi.
 
 ```yaml
-ml_spec_version: "0.2.1"
+ml_spec_version: "0.2.2"
 seed: 42
 horizon: 7
 strategy: recursive_one_step
@@ -813,7 +813,7 @@ Uji otomatis (`pytest`) berikut harus lulus sebelum Langkah 4 (Gerbang 3) dan te
 | T09 | **Split kronologis** | Maksimum tanggal latih < minimum tanggal validasi < minimum tanggal uji; tidak ada tumpang tindih target |
 | T10 | **Metrik** | MAE/RMSE/MAPE pada contoh kecil sama dengan hitungan manual; kasus `y ≤ eps` ditangani; metrik di Rupiah untuk `diff_lag1` |
 | T11 | **Reproduksibilitas** | Pelatihan diulang dengan seed sama menghasilkan prediksi identik (AC-F04.3) |
-| T12 | **Metadata artefak** | Artefak tanpa kunci wajib ditolak; `feature_names` tak cocok ditolak (AC-F06.4, AC-F13.5); artefak model dengan `train_price_min/max` `null`, tidak berpasangan, `≤ 0`, atau `min > max` ditolak; `ml_spec_version` tercatat `"0.2.1"` |
+| T12 | **Metadata artefak** | Artefak tanpa kunci wajib ditolak; `feature_names` tak cocok ditolak (AC-F06.4, AC-F13.5); artefak model dengan `train_price_min/max` `null`, tidak berpasangan, `≤ 0`, atau `min > max` ditolak; `ml_spec_version` tercatat `"0.2.2"` |
 | T13 | **Muat ulang artefak** | Prediksi sebelum simpan = sesudah muat di proses baru (AC-F06.2) |
 | T14 | **Kecukupan riwayat** | Riwayat < 30 hari atau memuat `NaN` di `T−29…T` ditolak tanpa angka (AC-F07.6) |
 | T15 | **Pagar keluaran** | Model *dummy* yang mengeluarkan nilai ≤ 0 ditolak |
@@ -866,7 +866,7 @@ Status per v0.2 (12 Desember 2026). Catatan lengkap ada di `data/DECISIONS.md`.
 | OML-03 | Kebijakan artefak akhir: latih ulang pada semua data atau pada latih+validasi | **Terbuka** | Usulan: semua data, dengan metadata `refit_scope` dan `metrics_source` |
 | OML-04 | Perlakuan bila tidak ada model ML yang mengalahkan naive | **Terbuka** (bergantung hasil validasi) | Tampilkan model terbaik dengan peringatan `beats_naive = false`; catat di laporan |
 | OML-05 | Mempertahankan fitur `month` | **Aturan keputusan FINAL**, hasil terbuka | E2: buang `month` bila `MAE_macro(E2) ≤ 1,02 × MAE_macro(B1)`; keputusan per seri × algoritma |
-| OML-06 | Satu algoritma untuk semua komoditas atau dipilih per seri | **Dipertahankan dari v0.1 (usulan, selaras OD-08)** | Dipilih per seri pada validasi; dilaporkan |
+| OML-06 | Satu algoritma untuk semua komoditas atau dipilih per seri | **Dipertahankan dari v0.1 (usulan, selaras OD-08)** | Usulan: algoritma dipilih per seri pada validasi dan dilaporkan |
 | OML-07 | Ambang keputusan 5%, 75%, 1,10, 2% (dan alarm leakage 25%) | **Dikunci pra-validasi** | Pakai nilai Bagian 9; ubah hanya sebelum Langkah 8 dengan catatan |
 | OML-08 | Perluasan otorisasi terbatas pemilik proyek (11 Des 2026, `SIAP EDA DENGAN PEMBATASAN`) ke preprocessing, training, dan evaluasi model lokal | **DISETUJUI PEMILIK PROYEK (v0.2.1)** — persetujuan pengelolaan risiko, **bukan** kelulusan Gerbang 0 formal | Lingkup: eksperimen akademik lokal. Lisensi formal dan sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; larangan publikasi/distribusi dataset, data terproses, dan artefak model tetap berlaku |
 | OA-01 | Tanda tangan `recursive_forecast` memakai `ForecastSpec` (`architecture.md` §4.3) | **FINAL v0.2** — diterapkan pada Bagian 6.2 | Perilaku tidak berubah |
@@ -898,3 +898,4 @@ Status per v0.2 (12 Desember 2026). Catatan lengkap ada di `data/DECISIONS.md`.
 | 0.2 | 2026-12-12 | Finalisasi berdasarkan `eda-report.md` (data aktual ~35,3 bulan / 1.075 hari, bukan asumsi 365 hari). (1) Kebijakan data hilang `ffill(limit=3)` kausal per celah, `nan_tolerance_in_window = 0` dan `exclude_imputed_targets = true` untuk label latih **dan** evaluasi (Bagian 4.3, 8.2; OD-06, OML-02). (2) Katalog 9 fitur difinalkan dengan dasar EDA; kandidat tambahan ditunda (4.1). (3) Ablasi E1–E3 dipertahankan dengan protokol berurutan dan aturan adopsi numerik (4.5, 5.5). (4) Split dikunci: 731/157/157 hari, tanggal absolut, 151 origin per blok; lipatan CV 4 × 60 hari dikonkretkan (7). (5) `recursive_forecast` memakai `ForecastSpec` (6.2; OA-01), `feature_names` menjadi subset katalog per model, validasi kecocokan artefak dipindah ke `registry`/`service`. (6) Tolok ukur naive EDA (8.4), alarm leakage `MAE_1` diperketat dari 50% ke 25% (10.2), kontrol K14–K15. (7) Tes T17–T20 baru (14), `ml_config.yaml` diperluas (13), metadata artefak diperluas (11), keterbatasan EDA ditambahkan (16), status OML-01…08 dan OA-01 (17). (8) Gerbang 0 formal tetap `NOT VERIFIED`; OML-08 ditambahkan |
 | 0.2.1 | 2026-12-12 | Revisi terarah; algoritma, fitur, tanggal split, hasil EDA, dan dataset **tidak berubah**. (1) **OML-08** dicatat sebagai persetujuan pemilik proyek untuk preprocessing, training, dan evaluasi lokal dalam lingkup eksperimen akademik; dibedakan tegas dari kelulusan Gerbang 0 formal (tetap `NOT VERIFIED`), larangan publikasi/distribusi tetap berlaku (Bagian 0 butir 2, 12 Langkah 0, 17). (2) Kontrak `ForecastSpec`/metadata/`to_spec()`: `train_target_min/max` → **`train_price_min/max`**, berisi rentang harga aktual (Rp) pada label latih termasuk untuk `diff_lag1`; `out_of_train_range` diperiksa terhadap harga rekonstruksi; invarian dan horizon 1–7 dipertegas (Bagian 6.2, 6.4, 11, T19). (3) **`MAE_macro`** didefinisikan sebagai rata-rata MAE H1–H7 untuk satu seri, satu model, satu blok, tanpa pencampuran antarkomoditas; arah bootstrap **`ΔMAE = MAE_model − MAE_naive`**, batas atas CI 95% < 0 = penurunan error (Bagian 8.1, 8.2 butir 3 dan 6, 9.2). (4) **T06** disesuaikan dengan horizon maksimum 7; pemeriksaan langkah ke-8 dihapus (Bagian 14). (5) **Alarm leakage 25%** dipertahankan sebagai heuristik pemicu investigasi; klaim bahwa ACF `delta_1d` membatasi peningkatan model dihapus; alarm bukan bukti leakage (Bagian 10.2, 13) |
 | 0.2.1 (perbaikan konsistensi) | 2026-12-12 | Tanpa perubahan keputusan teknis. (1) Pembuka Bagian 0 butir 2 diselaraskan dengan OML-08: Gerbang 1 wajib `PASS`; Gerbang 0 formal boleh `NOT VERIFIED` hanya dengan persetujuan pemilik proyek, dan itu bukan berarti Gerbang 0 `PASS`. (2) `ml_spec_version` pada contoh metadata dan `ml_config.yaml` → `"0.2.1"`. (3) Contoh `train_price_min/max` memakai placeholder `null` berpasangan; artefak hasil training wajib berisi nilai aktual positif (Bagian 11, T12) |
+| 0.2.2 | 2026-12-14 | Finalisasi OD-08: satu model/artifak terpisah per `series_id`. OML-06 tidak diubah dan tetap berstatus usulan. Selaraskan `ml_spec_version` metadata/config. Tidak ada model yang dilatih atau metrik yang dihitung |

@@ -1,6 +1,6 @@
 # Data Specification — Food Price Prediction System
 
-> **Status:** Spesifikasi v0.2.3 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
+> **Status:** Spesifikasi v0.2.4 (direkonsiliasi terhadap dataset aktual Gerbang 0; status Gerbang 0: **`SIAP EDA DENGAN PEMBATASAN`** berdasarkan persetujuan pengelolaan risiko pemilik proyek tanggal 11 Desember 2026 — butir lisensi formal & sinkronisasi Kementan–Bapanas tetap **`NOT VERIFIED`**)
 > **Dokumen induk:** `project-overview.md`
 > **Tanggal penyusunan:** 10 Desember 2026 (diperbarui 11 Desember 2026)
 > **Fungsi dokumen:** Kontrak data antara tahap pengumpulan, preprocessing, pelatihan, evaluasi, dan inferensi aplikasi Gradio. Seluruh kode di `src/` harus mengikuti dokumen ini; jika kode dan dokumen berbeda, dokumen diperbarui dengan catatan perubahan (lihat Bagian 12 dan `data/DECISIONS.md`).
@@ -329,7 +329,7 @@ Setiap pemeriksaan memiliki ID, tingkat keparahan, dan tindakan. **BLOCK** = pip
 | **V13** | Harga konstan terlalu lama | WARN | Tinjau manual |
 | **V14** | Perubahan level struktural (uji sederhana: bandingkan median 90 hari sebelum/sesudah titik, tanda perubahan satuan/definisi) | WARN | Catat sebagai breakpoint |
 | **V15** | Jumlah imputasi ≤ ambang (mis. ≤ 10% dari baris) | WARN→BLOCK | Tinjau kebijakan imputasi |
-| **V16** | Tanggal terakhir data tidak lebih lama dari `max_staleness_days` terhadap tanggal pengambilan | WARN | Dicatat di metadata |
+| **V16** | Umur tanggal observasi asli valid terakhir terhadap tanggal `retrieved_at` dalam kalender Asia/Jakarta | Umur ≤ 7 hari PASS; > 7 sampai 30 hari WARN; > 30 hari BLOCK. Jika tanggal observasi/retrieval tidak dapat ditentukan, `not_evaluated` WARN |
 | **V17** | Konsistensi antarkomoditas: tanggal awal/akhir ketiga komoditas dapat dibandingkan | WARN | Pertimbangkan periode irisan |
 | **V18** | Perbandingan deskriptif lintas sumber: tren arah dan level Sumber A dibandingkan terhadap Sumber B (PIHPS BI, tanpa penggabungan dan bukan sebagai *ground truth*) | WARN | Catat selisih sistematis akibat beda survei/hari kerja (tidak memblokir Gerbang 1) |
 
@@ -430,7 +430,7 @@ Agar aplikasi konsisten dengan pelatihan:
 | File riwayat atau artefak tidak ditemukan | Pesan "data/model tidak tersedia" |
 | `series_id` pilihan ≠ `metadata.series_id` | Tolak |
 | Riwayat observasi < `min_history_days` (≥ 30 hari terisi, kebutuhan `lag_30`) | Tolak |
-| Data terakhir lebih tua dari `max_staleness_days` (**[USULAN]** 7 hari terhadap tanggal hari ini) | **Peringatan menonjol** bahwa prediksi berbasis data usang, atau tolak jika > 30 hari |
+| Umur tanggal data terakhir terhadap tanggal hari ini (Asia/Jakarta) | Umur ≤ 7 hari tidak usang; > 7 sampai 30 hari tampilkan peringatan menonjol; > 30 hari tolak prediksi. Batas berasal dari `inference.max_staleness_days_warn` dan `inference.max_staleness_days_block` |
 | Fitur tidak dapat dibentuk (ada `NaN` pada jendela fitur terakhir) | Tolak, jelaskan celah data |
 | Nama/urutan fitur ≠ `metadata.feature_names` | Tolak |
 
@@ -562,3 +562,4 @@ Checklist kriteria Gerbang 0:
 | 0.2.1 | 2026-12-11 | Pencatatan keputusan pemilik proyek (11 Desember 2026): pengecualian penggunaan terbatas eksperimen akademik lokal (`APPROVED BY PROJECT OWNER`), pemisahan status Gerbang 0 (`NOT VERIFIED` pada lisensi formal & sinkronisasi Kementan–Bapanas), proteksi `.gitignore`, serta status `SIAP EDA DENGAN PEMBATASAN` |
 | 0.2.2 | 2026-12-12 | Penambahan aturan snapshot beririsan (`registered_overlap`) dan validasi metadata pendaftaran terhadap isi berkas dan mapping pada §2.4 (perluasan KK-04; lihat `DECISIONS.md`). Tidak ada perubahan skema manifest 22 kolom maupun cakupan data |
 | 0.2.3 | 2026-12-12 | Klarifikasi hasil keputusan pemilik proyek untuk T3.2: aturan `retrieved_at`, normalisasi tengah malam, tahun di luar rentang (§5.1); pencocokan `casefold()` (§9 langkah 3) dan cakupan pemetaan kolom T3.2 (§9 langkah 2). Tidak ada perubahan skema atau cakupan data |
+| 0.2.4 | 2026-12-14 | Finalisasi OD-05: batas freshness 7/30 hari; V16 memakai tanggal observasi asli valid terakhir terhadap tanggal akuisisi WIB, sedangkan inference membandingkan tanggal terakhir dengan tanggal kini WIB. Tidak mengubah skema Lapisan 1/2 atau nilai konfigurasi yang sudah sama |
