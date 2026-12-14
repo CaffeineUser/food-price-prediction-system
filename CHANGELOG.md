@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-14
+- **T2.8 split tests:** tambahkan tes sintetis T09 untuk urutan kronologis, cakupan target tujuh hari per origin, jumlah origin tiap blok, dan penolakan data pendek. Verifikasi: 2 passed.
 - **T2.7 chronological splits:** tambahkan split tanggal absolut, origin validasi/uji, expanding-window CV, dan penolakan Gerbang 2 untuk ukuran blok di bawah minimum. Ukuran proporsi memakai rentang kalender dan horizon/step diambil dari konfigurasi. Verifikasi sintetis: split 731/157/157, 151 origin per blok, empat lipatan evaluasi 60 hari, dan seri pendek ditolak.
 - **T2.6 tes forecasting:** lengkapi tes T03?T08, T14, dan T15; selaraskan T06 dengan keputusan aktif bahwa horizon publik maksimum 7, dan verifikasi propagasi melalui `lag_1+1` serta `rolling_mean_7`. Verifikasi: 15 tes T2.6 dan 8 tes regresi T2.5 lulus; uji mutasi T03 menunjukkan seri yang tidak dipotong mengubah hasil.
 - **T2.4 estimator factory:** tambahkan baseline `lag_1`/`lag_7`, pipeline LinearRegression dengan transformasi fitur kalender dan numerik, serta factory Random Forest/Gradient Boosting memakai parameter model dan seed dari konfigurasi. Tidak melakukan fitting atau mengubah konfigurasi/data. Verifikasi: 9 tes estimator dan 717 tes regresi lulus.

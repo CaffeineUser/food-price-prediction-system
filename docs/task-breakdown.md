@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.23 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.24 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -378,13 +378,16 @@ JALUR PARALEL:
 - **Verifikasi (2026-12-14):** pemeriksaan manual dengan `.venv` pada indeks harian 2024-01-31 hingga 2026-12-10 menghasilkan split 731/157/157, 151 origin validasi dan 151 origin uji, serta 4 fold CV dengan 60 hari sesuai ml-spec §7.4. Seri dengan satu tanggal label hilang tetap dibagi di batas absolut; seri pendek 2025-12-01 hingga 2026-03-01 ditolak dengan `GateFailedError`. Pemeriksaan kode memastikan tidak ada shuffle, metrik, atau akses target model.
 
 ### T2.8 — Tes split (T09 sintetis)
-- [ ] **T2.8** | **Prioritas:** High | **Estimasi:** 0,75 jam | **Dependensi:** T2.7 | **Paralel:** Ya
+- [x] **T2.8** | **Prioritas:** High | **Estimasi:** 0,75 jam | **Dependensi:** T2.7 | **Paralel:** Ya
 - **Tujuan:** Memastikan split kronologis tanpa tumpang tindih target.
 - **Langkah:** Pada deret sintetis, periksa `max(latih) < min(validasi) < min(uji)`, jumlah origin = `n−6`, target `T+1…T+7` seluruhnya dalam blok.
 - **Target:** `tests/unit/test_splits.py`
 - **Output:** T09 (sintetis) lulus.
 - **DoD:**
-  - [ ] T09 lulus; kasus data terlalu pendek ditolak
+  - [x] T09 lulus; kasus data terlalu pendek ditolak
+- **Implementasi:** `tests/unit/test_splits.py` menguji urutan train/validation/test, ukuran split sintetis, jumlah origin (`n - horizon + 1`), bahwa seluruh target setiap origin berada dalam blok evaluasinya, dan penolakan seri terlalu pendek oleh Gerbang 2.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_splits.py -v -p no:cacheprovider --basetemp=.pytest-t28-t09-final` - 2 passed.
+- **Keputusan teknis:** tes menggunakan kalender sintetis sesuai batas tanggal konfigurasi, sehingga dapat membuktikan tidak ada target evaluasi yang melintasi batas blok tanpa memakai harga atau hasil model.
 
 ### T2.9 — `evaluate.py` inti: `rolling_origin_eval`
 - [ ] **T2.9** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5, T2.7 | **Paralel:** Tidak
@@ -1336,3 +1339,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.21 | 2026-12-14 | Selaraskan T06 dengan keputusan aktif horizon 1?7, lengkapi tes rolling_mean_7, diff_lag1, lag_7, dan batas horizon; clear T2.6 setelah 15 tes T2.6 dan 8 tes regresi T2.5 lulus |
 | 0.2.22 | 2026-12-14 | Implementasikan split kronologis absolut, origin tujuh hari, expanding-window CV, dan guard Gerbang 2; bukti sintetis sesuai 731/157/157, 151 origin per blok, empat fold 60 hari, serta penolakan data pendek |
 | 0.2.23 | 2026-12-14 | Sesuaikan hitung n_cal ke rentang kalender dan ambil horizon serta interval origin dari konfigurasi; verifikasi tanggal label hilang tidak menggeser split absolut |
+| 0.2.24 | 2026-12-14 | Clear T2.8 setelah dua tes T09 membuktikan urutan split, cakupan target origin, jumlah origin per blok, dan penolakan seri pendek |
