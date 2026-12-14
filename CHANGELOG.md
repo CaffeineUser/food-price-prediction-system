@@ -7,6 +7,7 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-14
+- **T2.4 estimator factory:** tambahkan baseline `lag_1`/`lag_7`, pipeline LinearRegression dengan transformasi fitur kalender dan numerik, serta factory Random Forest/Gradient Boosting memakai parameter model dan seed dari konfigurasi. Tidak melakukan fitting atau mengubah konfigurasi/data. Verifikasi: 9 tes estimator dan 717 tes regresi lulus.
 - **T2.3 tes anti-leakage fitur:** tambah tes T01 untuk nilai fitur manual dan T02 untuk perturbasi seluruh target sejak cutoff; catat uji mutasi yang membuktikan T02 gagal tanpa `shift(1)`. Seluruh tes `leakage`: 2 passed.
 - **T2.2 feature engineering:** tambah satu implementasi kausal untuk sembilan fitur dan pembentukan supervised frame mode `level`/`diff_lag1`; jumlah baris tak layak dilaporkan. Verifikasi: 10 tes fitur dan 706 tes regression lulus tanpa warning; tidak ada I/O atau dependensi baru.
 - **T2.1 fixture sintetis:** tambah deret tren, random walk dengan seed dari konfigurasi, gap NaN terkontrol, dan dummy predictor untuk `lag_1 + 1`, `lag_7`, serta keluaran negatif. Verifikasi fixture: 7 tes lulus; tidak mengubah produksi atau data.
