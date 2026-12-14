@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.24 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.25 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.2), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -390,14 +390,17 @@ JALUR PARALEL:
 - **Keputusan teknis:** tes menggunakan kalender sintetis sesuai batas tanggal konfigurasi, sehingga dapat membuktikan tidak ada target evaluasi yang melintasi batas blok tanpa memakai harga atau hasil model.
 
 ### T2.9 — `evaluate.py` inti: `rolling_origin_eval`
-- [ ] **T2.9** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5, T2.7 | **Paralel:** Tidak
+- [x] **T2.9** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T2.5, T2.7 | **Paralel:** Tidak
 - **Tujuan:** Evaluasi rolling-origin rekursif yang memanggil modul forecasting yang sama dengan aplikasi (FR-EVA-004).
 - **Langkah:** Untuk tiap origin `T`: panggil `recursive_forecast(price.loc[:T], spec)`; bandingkan dengan aktual **di luar** fungsi; keluarkan DataFrame panjang `(origin, h, y, y_hat, target_status)`; kecualikan origin yang gagal validasi 6.3 dan catat jumlahnya; dukung `exclude_imputed_targets`.
 - **Target:** `src/evaluate.py`
 - **Output:** Fungsi evaluasi long-format.
 - **DoD:**
-  - [ ] Tidak ada logika rekursif ditulis ulang di `evaluate.py` (TA-02)
-  - [ ] Jumlah origin dipakai dan dikecualikan dilaporkan
+  - [x] Tidak ada logika rekursif ditulis ulang di `evaluate.py` (TA-02)
+  - [x] Jumlah origin dipakai dan dikecualikan dilaporkan
+- **Implementasi:** `src/evaluate.py` memangkas `price` dengan `price.loc[:origin]` dan memanggil `forecasting.recursive_forecast` untuk setiap origin. Perbandingan aktual dilakukan sesudah hasil forecast diterima; target tanpa aktual dan target `imputed_ffill` (bila konfigurasi mengecualikannya) dikeluarkan per pasangan. Jumlah origin diminta/dipakai/dikecualikan dan pasangan yang dikeluarkan dicatat pada `DataFrame.attrs`. Status target disejajarkan melalui argumen opsional `target_status`.
+- **Verifikasi (2026-12-14):** `.venv` `python -m pytest tests/unit/test_evaluate.py -v -p no:cacheprovider --basetemp=.pytest-t29-focused` - 3 passed. Tes memastikan pemanggilan bersama forecasting hanya menerima riwayat sampai origin, origin gagal validasi dihitung excluded, pasangan missing/imputed disaring, dan mode sensitivitas mempertahankan target imputasi.
+- **Keputusan teknis:** status `imputed_ffill` diberikan terpisah dari harga agar kontrak dasar `rolling_origin_eval(price, spec, origins, cfg)` tetap sesuai architecture; tanpa status eksplisit semua target dianggap `observed`. Forecasting hanya bertanggung jawab membuat prediksi, sedangkan filtering dan pembandingan aktual dilakukan di evaluator.
 
 ### T2.10 — `compute_metrics` dan `classify_vs_naive`
 - [ ] **T2.10** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T2.9 | **Paralel:** Tidak
@@ -1340,3 +1343,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.22 | 2026-12-14 | Implementasikan split kronologis absolut, origin tujuh hari, expanding-window CV, dan guard Gerbang 2; bukti sintetis sesuai 731/157/157, 151 origin per blok, empat fold 60 hari, serta penolakan data pendek |
 | 0.2.23 | 2026-12-14 | Sesuaikan hitung n_cal ke rentang kalender dan ambil horizon serta interval origin dari konfigurasi; verifikasi tanggal label hilang tidak menggeser split absolut |
 | 0.2.24 | 2026-12-14 | Clear T2.8 setelah dua tes T09 membuktikan urutan split, cakupan target origin, jumlah origin per blok, dan penolakan seri pendek |
+| 0.2.25 | 2026-12-14 | Implementasikan rolling-origin evaluation dengan pemotongan riwayat, filtering target imputasi per pasangan, dan pencatatan jumlah origin; tiga tes evaluator lulus |
