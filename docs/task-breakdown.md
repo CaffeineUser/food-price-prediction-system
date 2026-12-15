@@ -692,14 +692,15 @@ JALUR PARALEL:
 - **Hasil T5.2 (2026-12-14):** Orkestrasi `select` menggunakan `RunContext`, menulis dua artefak validasi secara atomik di `reports/`, dan mencatat `run_id`, seed Config, serta `config_hash` pada log per-run. Seed dicatat untuk keterlacakan; baseline sendiri deterministik dan tidak memakai generator acak. Waktu Gate 3 tidak dimasukkan ke laporan deterministik; fingerprint sumber/config menjadi bukti prasyarat yang stabil. Tes menjalankan stage dua kali dan membandingkan byte laporan, menguji penolakan bukti Gerbang 3 kedaluwarsa, serta memberi harga uji nonnumerik setelah `val_end` untuk membuktikan evaluator hanya menerima riwayat validasi. Verifikasi: 8 tes fokus, `train check` (21 tes leakage dan T09 nyata), dan `train select` aktual pada tiga seri dengan 151 origin per seri.
 
 ### T5.3 — Latih tiga algoritma konfigurasi awal dan evaluasi validasi
-- [ ] **T5.3** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T5.1, T5.2 | **Paralel:** Tidak
+- [x] **T5.3** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T5.1, T5.2 | **Paralel:** Tidak
 - **Tujuan:** Tabel perbandingan awal pada split yang sama (AC-F04.1, AC-F04.2).
 - **Langkah:** Latih Linear Regression, RF, GB (nilai awal ml-spec §5) pada `target ≤ train_end`; evaluasi rekursif pada origin validasi; ukur MAE/RMSE/MAPE per horizon; `random_state=42`.
 - **Target:** `src/train.py`, `reports/`
 - **Output:** Tabel model × horizon pada validasi.
 - **DoD:**
-  - [ ] Semua kandidat memakai split dan origin yang identik
-  - [ ] Waktu pelatihan tercatat (dasar NFR-PERF-004)
+  - [x] Semua kandidat memakai split dan origin yang identik
+  - [x] Waktu pelatihan tercatat (dasar NFR-PERF-004)
+- **Hasil T5.3 (2026-12-15):** `train select` melatih Linear Regression, Random Forest, dan Gradient Boosting B0 untuk masing-masing tiga seri pada 712 label sampai `train_end=2026-01-30`; evaluasi rekursif memakai 151 origin dan 1.057 pasangan yang sama per kandidat/seri. Tabel metrik per horizon, macro, dan pooled tersimpan lokal di `reports/model_validation.csv` (diabaikan Git). Durasi `fit` dicatat di `reports/runs/<run_id>.log` untuk tiap seri/model. Seed berasal dari konfigurasi (42), nilai awal RF/GB dipetakan dari ml-spec ke konfigurasi setelah persetujuan; tidak ada tuning atau akses target uji.
 
 ### T5.4 — Pemeriksaan alarm "hasil terlalu bagus"
 - [ ] **T5.4** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T5.3 | **Paralel:** Tidak
@@ -1375,3 +1376,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.35 | 2026-12-14 | Clear T4.4 setelah pemilik proyek menyetujui hasil Gerbang 2 dan mengizinkan P5 dimulai; tidak ada perubahan split atau training pada task ini |
 | 0.2.36 | 2026-12-14 | Clear T5.1: implementasikan evaluasi baseline validasi lewat forecasting rekursif bersama; verifikasi prediksi naive = y(T), MAE manual, n_h=151, dan telusuri variasi H4–H5 beras; tabel/diagnostik laporan lokal diabaikan Git |
 | 0.2.37 | 2026-12-14 | Clear T5.2: stabilkan artefak `select` terhadap metadata runtime, catat seed/config pada log dan laporan, serta buktikan byte-identical rerun dan cutoff data sebelum uji akhir; prasyarat Gerbang 2/3 tetap ditegakkan |
+| 0.2.38 | 2026-12-15 | Clear T5.3: latih tiga kandidat B0 per seri pada 712 label train dan evaluasi pada 151 origin validasi identik; catat durasi fit per model; petakan parameter awal ke config sesuai keputusan pemilik proyek |

@@ -5,6 +5,7 @@ import pytest
 
 from src.config import load_config
 from src.errors import DataValidationError
+from src.feature_engineering import FEATURE_NAMES
 from src.train import _close_context, _read_validation_history, create_run_context, stage_select
 
 
@@ -64,11 +65,13 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
     horizon = int(ml["horizon"])
     step_days = int(ml["split"]["origin_step_days"])
     validation_origins = pd.date_range(train_end, val_end - pd.Timedelta(days=horizon), freq=f"{step_days}D")
+    training_dates = pd.date_range(train_start, train_end, freq="D")[:712]
     context.processed_dir.mkdir(parents=True, exist_ok=True)
     plan = {
         "series_id": series_id,
         "config_hash": context.config.hash(),
-        "train": {"start": train_start.date().isoformat(), "end": train_end.date().isoformat()},
+        "train": {"start": train_start.date().isoformat(), "end": train_end.date().isoformat(),
+                  "eligible_rows": len(training_dates)},
         "validation": {"start": val_start.date().isoformat(), "end": val_end.date().isoformat(),
                        "origins": len(validation_origins)},
         "test": {"start": test_start.date().isoformat(), "end": test_end.date().isoformat()},
@@ -89,9 +92,23 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
             "obs_status": "observed",
         })
     pd.DataFrame(rows).to_csv(context.prices_clean_path, index=False)
+    feature_rows = []
+    for i, day in enumerate(training_dates):
+        feature_row = {"date": day.strftime("%Y-%m-%d"), "target": 100.0 + i / 10}
+        feature_row.update({name: float(1 + i % 5 + j) for j, name in enumerate(FEATURE_NAMES)})
+        feature_row["day_of_week"] = day.day_of_week
+        feature_row["month"] = day.month
+        feature_rows.append(feature_row)
+    post_train_row = {"date": (train_end + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+                      "target": "invalid-validation-target"}
+    post_train_row.update({name: "invalid-validation-feature" for name in FEATURE_NAMES})
+    feature_rows.append(post_train_row)
+    pd.DataFrame(feature_rows).to_csv(context.processed_dir / f"features_{series_id}.csv", index=False)
 
     def fake_evaluator(price, spec, origins, cfg, *, target_status, exclude_imputed_targets):
         assert price.index.max() == val_end
+        if spec.algorithm == "RandomForest":
+            assert spec.estimator.n_jobs == cfg.app["runtime"]["rf_predict_n_jobs"]
         result_rows = []
         for origin in origins:
             for step in range(1, horizon + 1):
@@ -116,15 +133,23 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         stage_select(context)
         csv_path = tmp_path / "reports" / "baseline_validation.csv"
         json_path = tmp_path / "reports" / "baseline_validation_sanity.json"
-        first_outputs = csv_path.read_bytes(), json_path.read_bytes()
+        model_csv_path = tmp_path / "reports" / "model_validation.csv"
+        first_outputs = csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes()
         summary = json.loads(first_outputs[1])
 
         stage_select(context)
 
-        assert (csv_path.read_bytes(), json_path.read_bytes()) == first_outputs
+        assert (csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes()) == first_outputs
         assert summary["seed"] == context.config.ml["seed"]
         assert summary["origins_requested_per_series"] == len(validation_origins)
         assert "gate3_checked_at" not in summary
         assert set(summary["series"][series_id]["naive"]["n_h"].values()) == {len(validation_origins)}
+        model_metrics = pd.read_csv(model_csv_path)
+        assert set(model_metrics["model"]) == {"LinearRegression", "RandomForest", "GradientBoosting"}
+        assert model_metrics.groupby("model")["n_train"].nunique().eq(1).all()
+        assert model_metrics.groupby("model")["origins_requested"].nunique().eq(1).all()
+        run_log = (context.run_logs_dir / f"{context.run_id}.log").read_text(encoding="utf-8")
+        assert run_log.count("model_fit run_id=") == 6
+        assert "fit_seconds=" in run_log
     finally:
         _close_context(context)

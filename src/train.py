@@ -14,6 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -23,7 +24,7 @@ from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import DataValidationError, GateFailedError, LeakageTestFailedError, OfflineError
 from src.evaluate import compute_metrics, rolling_origin_eval
-from src.estimators import NaiveEstimator, SeasonalNaive7Estimator
+from src.estimators import NaiveEstimator, SeasonalNaive7Estimator, make_estimator
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
     add_gap_length_and_segments,
@@ -732,6 +733,74 @@ def _expected_naive_evaluation(price: pd.Series, status: pd.Series, validation_o
     return pd.DataFrame(expected, columns=["origin", "h", "y", "y_hat", "target_status"])
 
 
+def _read_training_features(context: RunContext, series_id: str, train_end: pd.Timestamp) -> pd.DataFrame:
+    """Read eligible Layer 2 rows through train_end without parsing later targets/features."""
+    path = context.processed_dir / f"features_{series_id}.csv"
+    required = {"date", "target", *FEATURE_NAMES}
+    records: list[dict[str, float]] = []
+    dates: list[pd.Timestamp] = []
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or not required.issubset(reader.fieldnames):
+                raise DataValidationError("Skema Lapisan 2 tidak lengkap untuk pelatihan awal.",
+                                          code="E-SELECT-INPUT",
+                                          log_detail=f"series_id={series_id}, missing={sorted(required - set(reader.fieldnames or ())) }")
+            previous_date = None
+            for row_number, row in enumerate(reader, start=2):
+                try:
+                    target_date = pd.Timestamp(date.fromisoformat(str(row["date"])))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise DataValidationError("Tanggal target Lapisan 2 tidak valid.", code="E-SELECT-INPUT",
+                                              log_detail=f"series_id={series_id}, row={row_number}") from exc
+                if target_date > train_end:
+                    break
+                if previous_date is not None and target_date <= previous_date:
+                    raise DataValidationError("Tanggal target latih harus unik dan berurutan.",
+                                              code="E-SELECT-INPUT",
+                                              log_detail=f"series_id={series_id}, row={row_number}")
+                previous_date = target_date
+                parsed: dict[str, float] = {}
+                for column in (*FEATURE_NAMES, "target"):
+                    raw_value = str(row.get(column, "")).strip()
+                    value = pd.to_numeric(raw_value, errors="coerce")
+                    if not raw_value or pd.isna(value) or not math.isfinite(float(value)):
+                        raise DataValidationError("Fitur/target latih harus numerik dan terhingga.",
+                                                  code="E-SELECT-INPUT",
+                                                  log_detail=f"series_id={series_id}, row={row_number}, column={column}")
+                    parsed[column] = float(value)
+                if parsed["target"] <= 0:
+                    raise DataValidationError("Target harga latih harus positif.", code="E-SELECT-INPUT",
+                                              log_detail=f"series_id={series_id}, row={row_number}")
+                dates.append(target_date)
+                records.append(parsed)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DataValidationError("Fitur Lapisan 2 tidak dapat dibaca untuk pelatihan awal.",
+                                  code="E-SELECT-INPUT", log_detail=f"series_id={series_id}: {exc}") from exc
+    if not records:
+        raise DataValidationError("Tidak ada baris fitur latih sampai train_end.", code="E-SELECT-INPUT",
+                                  log_detail=f"series_id={series_id}, train_end={train_end.date()}")
+    index = pd.DatetimeIndex(dates, name="date")
+    if not index.is_unique or not index.is_monotonic_increasing:
+        raise DataValidationError("Tanggal fitur latih harus unik dan berurutan.", code="E-SELECT-INPUT",
+                                  log_detail=f"series_id={series_id}")
+    return pd.DataFrame(records, index=index, columns=[*FEATURE_NAMES, "target"])
+
+
+def _expected_training_rows(context: RunContext, series_id: str) -> int:
+    path = context.processed_dir / f"split_plan_{series_id}.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        count = payload["train"]["eligible_rows"]
+        if (payload["series_id"] != series_id or payload["config_hash"] != context.config.hash()
+                or not isinstance(count, int) or isinstance(count, bool) or count < 1):
+            raise ValueError("identitas/config_hash/jumlah label latih tidak valid")
+        return count
+    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise GateFailedError("Jumlah label latih pada SplitPlan tidak tersedia atau tidak konsisten.",
+                              code="E-GATE", log_detail=f"series_id={series_id}: {exc}") from exc
+
+
 def _write_baseline_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path = None
@@ -766,7 +835,9 @@ def stage_select(context: RunContext) -> dict[str, Any]:
     horizon = int(context.config.ml["horizon"])
     exclude_imputed = bool(context.config.ml["eval"]["exclude_imputed_targets"])
     output_rows: list[pd.DataFrame] = []
+    initial_model_rows: list[pd.DataFrame] = []
     sanity: dict[str, dict[str, Any]] = {}
+    minimum_train_rows = int(context.config.data_spec["gate"]["min_train_rows"])
     for series_id in sorted(series_ids):
         plan = plans[series_id]
         price, status = histories[series_id]
@@ -862,6 +933,83 @@ def stage_select(context: RunContext) -> dict[str, Any]:
                 "naive_constant_y_T": naive_constant,
                 "manual_MAE_match": manual_mae_match,
             }
+
+        train_frame = _read_training_features(context, series_id, plan.train_end)
+        expected_train_rows = _expected_training_rows(context, series_id)
+        if len(train_frame) != expected_train_rows or len(train_frame) < minimum_train_rows:
+            raise GateFailedError("Jumlah baris latih aktual tidak sesuai Gerbang 2 atau minimum.",
+                                  code="E-GATE", log_detail=f"series_id={series_id}, observed={len(train_frame)}, "
+                                  f"split_plan={expected_train_rows}, minimum={minimum_train_rows}")
+        train_x = train_frame.loc[:, list(FEATURE_NAMES)]
+        train_y = train_frame["target"]
+        initial_models = (
+            ("LinearRegression", {}),
+            ("RandomForest", dict(context.config.ml["models"]["random_forest"]["initial"])),
+            ("GradientBoosting", dict(context.config.ml["models"]["gradient_boosting"]["initial"])),
+        )
+        expected_pairs = (expected_naive.loc[:, ["origin", "h"]]
+                          .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+        for model_name, initial_params in initial_models:
+            estimator = make_estimator(model_name, initial_params, context.seed)
+            fit_started = perf_counter()
+            try:
+                estimator.fit(train_x, train_y)
+            except (TypeError, ValueError) as exc:
+                raise GateFailedError("Pelatihan kandidat awal gagal.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={model_name}: {exc}") from exc
+            fit_seconds = perf_counter() - fit_started
+            eval_n_jobs = None
+            if model_name == "RandomForest":
+                eval_n_jobs = int(context.config.app["runtime"]["rf_predict_n_jobs"])
+                estimator.set_params(n_jobs=eval_n_jobs)
+            context.logger.info(
+                "model_fit run_id=%s seed=%s series_id=%s model=%s config=B0 train_rows=%d "
+                "train_start=%s train_end=%s fit_seconds=%.6f eval_n_jobs=%s",
+                context.run_id, context.seed, series_id, model_name, len(train_frame),
+                train_frame.index.min().date(), plan.train_end.date(), fit_seconds, eval_n_jobs,
+            )
+            spec = ForecastSpec(
+                series_id=series_id, estimator=estimator, feature_names=tuple(FEATURE_NAMES), target_mode="level",
+                unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm=model_name,
+                model_version="B0-initial", train_price_min=float(train_y.min()), train_price_max=float(train_y.max()),
+            )
+            evaluated = rolling_origin_eval(price, spec, validation_origins, context.config,
+                                            target_status=status, exclude_imputed_targets=exclude_imputed)
+            metrics = compute_metrics(evaluated, context.config)
+            observed_n = metrics.set_index("h")["n"].reindex(range(1, horizon + 1), fill_value=0).astype(int)
+            if not observed_n.equals(expected_n):
+                raise GateFailedError("Kandidat model tidak memakai pasangan evaluasi yang sama dengan baseline.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={model_name}, "
+                                      f"expected_n={expected_n.to_dict()}, observed_n={observed_n.to_dict()}")
+            origins_used = int(evaluated.attrs.get("origins_used", 0))
+            origins_excluded = int(evaluated.attrs.get("origins_excluded", 0))
+            model_pairs = (evaluated.loc[:, ["origin", "h"]]
+                           .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+            if (origins_used != len(validation_origins) or origins_excluded
+                    or not model_pairs.equals(expected_pairs)):
+                raise GateFailedError("Kandidat model tidak memakai origin/pasangan validasi identik.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={model_name}, "
+                                      f"requested={len(validation_origins)}, used={origins_used}, "
+                                      f"excluded_origins={origins_excluded}, pairs={len(model_pairs)}/"
+                                      f"{len(expected_pairs)}")
+            records = metrics.copy()
+            records.insert(0, "series_id", series_id)
+            records.insert(1, "model", model_name)
+            records.insert(2, "config", "B0")
+            records.insert(3, "split", "validation")
+            records["config_hash"] = context.config.hash()
+            records["seed"] = context.seed
+            records["n_train"] = len(train_frame)
+            records["train_target_start"] = train_frame.index.min().date().isoformat()
+            records["train_end"] = plan.train_end.date().isoformat()
+            records["origins_requested"] = len(validation_origins)
+            records["origins_used"] = origins_used
+            records["pairs_excluded"] = int(evaluated.attrs.get("pairs_excluded", 0))
+            initial_model_rows.append(records)
+            context.logger.info(
+                "model_validation run_id=%s series_id=%s model=%s config=B0 origins=%d pairs=%d eval_n_jobs=%s",
+                context.run_id, series_id, model_name, origins_used, len(model_pairs), eval_n_jobs,
+            )
         sanity[series_id] = per_model_sanity
 
     output = pd.concat(output_rows, ignore_index=True)
@@ -878,8 +1026,12 @@ def stage_select(context: RunContext) -> dict[str, Any]:
     json_path = reports_dir / "baseline_validation_sanity.json"
     _write_baseline_csv_atomic(output, csv_path)
     _write_json_atomic(summary, json_path)
-    context.logger.info("validation baselines written series=%d rows=%d csv=%s sanity=%s",
-                        len(series_ids), len(output), csv_path, json_path)
+    model_output = pd.concat(initial_model_rows, ignore_index=True)
+    model_path = reports_dir / "model_validation.csv"
+    _write_baseline_csv_atomic(model_output, model_path)
+    context.logger.info("validation results written series=%d baseline_rows=%d model_rows=%d "
+                        "baseline_csv=%s sanity=%s model_csv=%s",
+                        len(series_ids), len(output), len(model_output), csv_path, json_path, model_path)
     return summary
 
 
