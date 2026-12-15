@@ -198,7 +198,7 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
 
         monkeypatch.setattr(train, "make_estimator", fake_factory)
         train.stage_tune_random_forest(context)
-        tuning_path = tmp_path / "reports" / f"tuning_{series_id}.csv"
+        tuning_path = tmp_path / "reports" / f"tuning_rf_{series_id}.csv"
         first_tuning = tuning_path.read_bytes()
         tuning = pd.read_csv(tuning_path)
         train.stage_tune_random_forest(context)
@@ -211,5 +211,40 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         assert set(tuning["h"].astype(str)) == {*(str(step) for step in range(1, horizon + 1)), "macro", "pooled"}
         assert tuning.groupby("config")["n_train"].first().eq(712).all()
         assert tuning.groupby("config")["origins_used"].first().eq(len(validation_origins)).all()
+
+        gb_factory_calls = []
+
+        class FakeBoosting:
+            def __init__(self, params):
+                self.params = params
+
+            def fit(self, X, y):
+                return self
+
+        def fake_gb_factory(name, params, seed):
+            assert name == "GradientBoosting"
+            assert seed == context.config.ml["seed"]
+            assert "n_iter_no_change" not in params
+            assert "validation_fraction" not in params
+            gb_factory_calls.append(dict(params))
+            return FakeBoosting(dict(params))
+
+        monkeypatch.setattr(train, "make_estimator", fake_gb_factory)
+        train.stage_tune_gradient_boosting(context)
+        gb_path = tmp_path / "reports" / f"tuning_gb_{series_id}.csv"
+        first_gb_output = gb_path.read_bytes()
+        gb_tuning = pd.read_csv(gb_path)
+        train.stage_tune_gradient_boosting(context)
+
+        assert gb_path.read_bytes() == first_gb_output
+        assert len(gb_factory_calls) == 24
+        assert len(gb_tuning) == 12 * (horizon + 2)
+        assert gb_tuning["config"].nunique() == 12
+        assert gb_tuning.groupby("config")["mae_macro"].nunique().eq(1).all()
+        assert set(gb_tuning["h"].astype(str)) == {
+            *(str(step) for step in range(1, horizon + 1)), "macro", "pooled"
+        }
+        assert gb_tuning.groupby("config")["n_train"].first().eq(712).all()
+        assert gb_tuning.groupby("config")["origins_used"].first().eq(len(validation_origins)).all()
     finally:
         _close_context(context)
