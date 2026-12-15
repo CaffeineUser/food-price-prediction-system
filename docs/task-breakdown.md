@@ -725,13 +725,14 @@ JALUR PARALEL:
 - **Hasil T5.5 (2026-12-15):** `python -m src.train tune-rf` menjalankan grid penuh 18 kombinasi untuk masing-masing tiga seri; setiap kandidat dilatih hanya pada 712 target sampai `train_end=2026-01-30` dan dievaluasi rekursif pada validasi (151 origin, 1.057 pasangan). Masing-masing laporan `reports/tuning_<series_id>.csv` memuat 162 baris: 18 konfigurasi × H1–H7, macro, dan pooled. Output lokal diabaikan Git. Semua hasil memakai konfigurasi, seed, split, dan pasangan origin yang sama; tidak memakai target uji.
 
 ### T5.6 — Tuning Gradient Boosting
-- [ ] **T5.6** | **Prioritas:** High | **Estimasi:** 2,0 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.5, T5.8)
+- [x] **T5.6** | **Prioritas:** High | **Estimasi:** 2,0 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.5, T5.8)
 - **Tujuan:** Grid 12 kombinasi (`n_estimators`, `learning_rate`, `max_depth`).
 - **Langkah:** Seperti T5.5; **tanpa** `n_iter_no_change`/`validation_fraction`.
 - **Target:** `src/train.py`, `reports/tuning_<series_id>.csv`
 - **Output:** Hasil tuning GB.
 - **DoD:**
-  - [ ] Hanya data latih/validasi dipakai; semua kombinasi tercatat
+  - [x] Hanya data latih/validasi dipakai; semua kombinasi tercatat
+- **Hasil T5.6 (2026-12-15):** `python -m src.train tune-gb` menjalankan grid penuh 12 konfigurasi Gradient Boosting untuk masing-masing tiga seri; tiap kandidat dilatih pada 712 target hingga `train_end=2026-01-30` dan dievaluasi rekursif di validasi dengan 151 origin/1.057 pasangan. Setiap laporan `reports/tuning_gb_<series_id>.csv` memuat 108 baris (12 konfigurasi × H1–H7, macro, pooled). Parameter tetap berasal dari konfigurasi; tidak menggunakan early stopping/validasi acak. Semua laporan lokal diabaikan Git dan tidak ada target uji yang dipakai.
 
 ### T5.7 — CV expanding-window dan stabilitas (K4a/K4b)
 - [ ] **T5.7** | **Prioritas:** High | **Estimasi:** 2,5 jam | **Dependensi:** T5.5, T5.6, **[KONFIRMASI KK-05]** | **Paralel:** Tidak
