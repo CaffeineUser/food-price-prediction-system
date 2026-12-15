@@ -543,3 +543,13 @@ Bukti data aktual (ml-spec v0.2.3): sembilan pasangan seri/model (tiga model awa
 
 Dampak: task-breakdown T5.4 memakai ambang 25%, T5.4 dinyatakan selesai menurut DoD “tidak ada alarm aktif”. Tidak ada data uji yang digunakan dan tuning belum dijalankan.
 ```
+
+---
+
+### KK-05 — Konfigurasi CV expanding-window untuk T5.7 (2026-12-15)
+
+```text
+[2026-12-15] Keputusan: tetapkan CV K=4 lipatan expanding-window dengan blok evaluasi 60 hari (54 origin per lipatan), persis seperti `ml-specification.md` §7.4, OD-07, dan `config/ml_config.yaml` (`cv.folds=4`, `cv.block_days=60`). Tidak menurunkan K karena data aktual mencakup 1.045 hari kalender; keempat blok 60 hari dan seluruh prefix latih memenuhi minimum 200 label. Lipatan terakhir berakhir pada `val_end=2026-07-06`.
+Alasan: ukuran empat fold dan blok 60 hari sudah ditetapkan di spesifikasi sebelum eksperimen; kondisi KK-05 yang mengizinkan K=3 hanya bila blok tidak muat tidak terjadi. Keputusan ini dicatat sebelum menjalankan evaluasi T5.7.
+Dampak: metrik stabilitas dihitung hanya pada target latih+validasi dan tidak dipakai mengubah ambang; K4a/K4b tetap mengikuti OML-07 (win rate ≥0,75 dan batas MAE per horizon 1,10× naive).
+```
