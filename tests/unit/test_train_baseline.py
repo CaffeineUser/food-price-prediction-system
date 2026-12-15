@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from src.config import load_config
-from src.errors import DataValidationError
+from src.errors import DataValidationError, GateFailedError
 from src.feature_engineering import FEATURE_NAMES
 from src.train import _close_context, _read_validation_history, create_run_context, stage_select
 
@@ -130,16 +130,22 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
     })
     monkeypatch.setattr(train, "rolling_origin_eval", fake_evaluator)
     try:
-        stage_select(context)
+        with pytest.raises(GateFailedError, match="Alarm hasil validasi aktif"):
+            stage_select(context)
         csv_path = tmp_path / "reports" / "baseline_validation.csv"
         json_path = tmp_path / "reports" / "baseline_validation_sanity.json"
         model_csv_path = tmp_path / "reports" / "model_validation.csv"
-        first_outputs = csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes()
+        alarm_path = tmp_path / "reports" / "leakage_alarm_validation.json"
+        first_outputs = (csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes(),
+                         alarm_path.read_bytes())
         summary = json.loads(first_outputs[1])
+        alarm_report = json.loads(first_outputs[3])
 
-        stage_select(context)
+        with pytest.raises(GateFailedError, match="Alarm hasil validasi aktif"):
+            stage_select(context)
 
-        assert (csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes()) == first_outputs
+        assert (csv_path.read_bytes(), json_path.read_bytes(), model_csv_path.read_bytes(),
+                alarm_path.read_bytes()) == first_outputs
         assert summary["seed"] == context.config.ml["seed"]
         assert summary["origins_requested_per_series"] == len(validation_origins)
         assert "gate3_checked_at" not in summary
@@ -148,6 +154,10 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         assert set(model_metrics["model"]) == {"LinearRegression", "RandomForest", "GradientBoosting"}
         assert model_metrics.groupby("model")["n_train"].nunique().eq(1).all()
         assert model_metrics.groupby("model")["origins_requested"].nunique().eq(1).all()
+        assert alarm_report["split"] == "validation"
+        assert alarm_report["status"] == "investigation_required"
+        assert len(alarm_report["results"]) == 3
+        assert summary["leakage_alarm_status"] == alarm_report["status"]
         run_log = (context.run_logs_dir / f"{context.run_id}.log").read_text(encoding="utf-8")
         assert run_log.count("model_fit run_id=") == 6
         assert "fit_seconds=" in run_log

@@ -1,6 +1,6 @@
 # Task Breakdown — Food Price Prediction System
 
-> **Status:** v0.2.31 (direkonsiliasi terhadap kondisi aktual pada 2026-12-14: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
+> **Status:** v0.2.32 (direkonsiliasi terhadap kondisi aktual pada 2026-12-15: T2.1 fixture sintetis, T2.2 feature engineering, dan T2.3 tes anti-leakage fitur selesai; implementasi dan tes T2.4 tersedia, dengan verifikasi larangan parameter formal menunggu T2.11/T16; fase P1 `T1.1`–`T1.6` selesai; `T1.7` Gerbang 0 berstatus **`SIAP EDA DENGAN PEMBATASAN`** via persetujuan terbatas pemilik proyek `APPROVED BY PROJECT OWNER` sementara lisensi formal & sinkronisasi Kementan–Bapanas tetap `NOT VERIFIED`; **`T3.10` (EDA & pemeriksaan manual `docs/eda-plan.md`) selesai**; `T3.1`–`T3.12` selesai; OD-02, OD-05, OD-08, dan kriteria V14 ditetapkan; ketiga seri lulus Gerbang 1 untuk penggunaan pemodelan lokal akademik).
 > **Dokumen induk:** `project-overview.md`
 > **Dokumen acuan:** `requirements.md`, `data-specification.md` (v0.2.5), `ml-specification.md` (v0.2.3), `architecture.md` (v0.2), `ui-ux-specification.md` (v0.1), `implementation-plan.md` (v0.2), `eda-plan.md` (v0.2)
 > **Tanggal penyusunan:** 11 Desember 2026
@@ -703,13 +703,14 @@ JALUR PARALEL:
 - **Hasil T5.3 (2026-12-15):** `train select` melatih Linear Regression, Random Forest, dan Gradient Boosting B0 untuk masing-masing tiga seri pada 712 label sampai `train_end=2026-01-30`; evaluasi rekursif memakai 151 origin dan 1.057 pasangan yang sama per kandidat/seri. Tabel metrik per horizon, macro, dan pooled tersimpan lokal di `reports/model_validation.csv` (diabaikan Git). Durasi `fit` dicatat di `reports/runs/<run_id>.log` untuk tiap seri/model. Seed berasal dari konfigurasi (42), nilai awal RF/GB dipetakan dari ml-spec ke konfigurasi setelah persetujuan; tidak ada tuning atau akses target uji.
 
 ### T5.4 — Pemeriksaan alarm "hasil terlalu bagus"
-- [ ] **T5.4** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T5.3 | **Paralel:** Tidak
+- [x] **T5.4** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T5.3 | **Paralel:** Tidak
 - **Tujuan:** Mendeteksi kemungkinan leakage sebelum tuning (ml-spec §10.2).
-- **Langkah:** Implementasikan pemeriksaan otomatis dan laporan: skill vs naive > 50% pada `h=1`; `MAE` tidak naik dari `h=1` ke `h=7`; skor validasi jauh di atas skor latih; `h=1` hampir identik dengan aktual. Bila ada alarm → **hentikan, periksa T01–T03, tanya manusia**; catat di `DECISIONS.md`.
+- **Langkah:** Implementasikan pemeriksaan otomatis pada hasil validasi: skill vs naive `h=1` > **25%** (ml-spec §10.2 dan keputusan disetujui di `DECISIONS.md` §3; menggantikan angka 50% yang sudah usang di rincian task ini), serta `MAE_h7 <= MAE_h1`. Nilai dan status alarm dicatat per seri/model dalam laporan lokal. Dua indikator kualitatif (“validasi jauh di atas latih” dan “prediksi H1 hampir identik”) tidak dinilai sampai ada ambang/prosedur yang disetujui; jangan mengarang kriteria. Alarm adalah pemicu investigasi, bukan bukti leakage atau kriteria pemilihan. Bila ada alarm → **hentikan sebelum tuning, periksa T01–T03, tanya manusia**; catat hasil penelusuran di `DECISIONS.md`.
 - **Target:** `src/evaluate.py`, `src/train.py`, `data/DECISIONS.md`
-- **Output:** Laporan alarm per seri.
+- **Output:** `reports/leakage_alarm_validation.json` (lokal/diabaikan Git), alarm per seri/model.
 - **DoD:**
-  - [ ] Tidak ada alarm aktif, atau alarm ditelusuri dan dijelaskan secara tertulis
+  - [x] Tidak ada alarm aktif, atau alarm ditelusuri dan dijelaskan secara tertulis
+- **Hasil T5.4 (2026-12-15):** `train select` menulis `reports/leakage_alarm_validation.json` berdasarkan validasi saja. Sembilan kandidat (tiga model × tiga seri), masing-masing 151 origin/1.057 pasangan, tidak memicu alarm: skill H1 berada pada −25,69% hingga +8,78% (batas alarm >25%), dan seluruh `MAE_h7 > MAE_h1`. Kriteria mengikuti ml-spec §10.2; indikator kualitatif tanpa ambang disepakati tidak dinilai. Status agregat `clear`; tidak memakai target uji atau menjalankan tuning.
 
 ## E5.2 — Tuning dan seleksi
 
