@@ -71,6 +71,24 @@ def test_select_prerequisites_reject_missing_or_failed_gate3(tmp_path, monkeypat
         _close_context(context)
 
 
+def test_select_prerequisites_reject_stale_gate3_fingerprint_or_config(tmp_path):
+    context = _prepared_context(tmp_path)
+    try:
+        gate_path = context.run_logs_dir / "gate3_check.json"
+        valid_status = {
+            "status": "passed",
+            "config_hash": context.config.hash(),
+            "source_fingerprint": "current-source-fingerprint",
+        }
+        for field in ("config_hash", "source_fingerprint"):
+            stale_status = {**valid_status, field: "stale-evidence"}
+            gate_path.write_text(json.dumps(stale_status), encoding="utf-8")
+            with pytest.raises(LeakageTestFailedError, match="kedaluwarsa"):
+                require_select_prerequisites(context)
+    finally:
+        _close_context(context)
+
+
 def test_select_prerequisites_reject_missing_split_decision(tmp_path):
     context = create_run_context(load_config(), tmp_path)
     try:
