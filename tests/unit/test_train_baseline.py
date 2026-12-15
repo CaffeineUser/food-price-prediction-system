@@ -1,9 +1,11 @@
+import json
+
 import pandas as pd
 import pytest
 
 from src.config import load_config
 from src.errors import DataValidationError
-from src.train import _close_context, _read_validation_history, create_run_context
+from src.train import _close_context, _read_validation_history, create_run_context, stage_select
 
 
 pytestmark = pytest.mark.unit
@@ -43,5 +45,86 @@ def test_validation_history_rejects_non_increasing_dates_per_series(tmp_path):
 
         with pytest.raises(DataValidationError, match="unik dan berurutan"):
             _read_validation_history(context, {"rice"}, pd.Timestamp("2024-01-01"))
+    finally:
+        _close_context(context)
+
+
+def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_path, monkeypatch):
+    import src.train as train
+
+    context = create_run_context(load_config(), tmp_path)
+    series_id = "rice__north__retail"
+    ml = context.config.ml
+    train_start = pd.Timestamp("2024-01-31")
+    train_end = pd.Timestamp(ml["split"]["train_end"])
+    val_start = train_end + pd.Timedelta(days=1)
+    val_end = pd.Timestamp(ml["split"]["val_end"])
+    test_start = val_end + pd.Timedelta(days=1)
+    test_end = pd.Timestamp(ml["split"]["test_end"])
+    horizon = int(ml["horizon"])
+    step_days = int(ml["split"]["origin_step_days"])
+    validation_origins = pd.date_range(train_end, val_end - pd.Timedelta(days=horizon), freq=f"{step_days}D")
+    context.processed_dir.mkdir(parents=True, exist_ok=True)
+    plan = {
+        "series_id": series_id,
+        "config_hash": context.config.hash(),
+        "train": {"start": train_start.date().isoformat(), "end": train_end.date().isoformat()},
+        "validation": {"start": val_start.date().isoformat(), "end": val_end.date().isoformat(),
+                       "origins": len(validation_origins)},
+        "test": {"start": test_start.date().isoformat(), "end": test_end.date().isoformat()},
+        "horizon": horizon,
+        "origin_step_days": step_days,
+    }
+    (context.processed_dir / f"split_plan_{series_id}.json").write_text(
+        json.dumps(plan), encoding="utf-8"
+    )
+    dates = pd.date_range(train_start, test_end, freq="D")
+    rows = []
+    for i, day in enumerate(dates):
+        in_validation = day <= val_end
+        rows.append({
+            "date": day.strftime("%Y-%m-%d"),
+            "series_id": series_id,
+            "price_idr": str(100.0 + i) if in_validation else "invalid-test-target",
+            "obs_status": "observed",
+        })
+    pd.DataFrame(rows).to_csv(context.prices_clean_path, index=False)
+
+    def fake_evaluator(price, spec, origins, cfg, *, target_status, exclude_imputed_targets):
+        assert price.index.max() == val_end
+        result_rows = []
+        for origin in origins:
+            for step in range(1, horizon + 1):
+                target_date = origin + pd.Timedelta(days=step)
+                prediction = price.loc[origin] if spec.algorithm == "naive" else price.loc[target_date - pd.Timedelta(days=7)]
+                result_rows.append({
+                    "origin": origin,
+                    "h": step,
+                    "y": price.loc[target_date],
+                    "y_hat": prediction,
+                    "target_status": target_status.loc[target_date],
+                })
+        result = pd.DataFrame(result_rows)
+        result.attrs.update({"origins_used": len(origins), "origins_excluded": 0, "pairs_excluded": 0})
+        return result
+
+    monkeypatch.setattr(train, "require_select_prerequisites", lambda _: {
+        "checked_at": "ignored-runtime-metadata", "source_fingerprint": "stable-source-fingerprint"
+    })
+    monkeypatch.setattr(train, "rolling_origin_eval", fake_evaluator)
+    try:
+        stage_select(context)
+        csv_path = tmp_path / "reports" / "baseline_validation.csv"
+        json_path = tmp_path / "reports" / "baseline_validation_sanity.json"
+        first_outputs = csv_path.read_bytes(), json_path.read_bytes()
+        summary = json.loads(first_outputs[1])
+
+        stage_select(context)
+
+        assert (csv_path.read_bytes(), json_path.read_bytes()) == first_outputs
+        assert summary["seed"] == context.config.ml["seed"]
+        assert summary["origins_requested_per_series"] == len(validation_origins)
+        assert "gate3_checked_at" not in summary
+        assert set(summary["series"][series_id]["naive"]["n_h"].values()) == {len(validation_origins)}
     finally:
         _close_context(context)

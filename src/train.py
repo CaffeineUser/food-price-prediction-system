@@ -750,6 +750,8 @@ def _write_baseline_csv_atomic(frame: pd.DataFrame, destination: Path) -> None:
 
 def stage_select(context: RunContext) -> dict[str, Any]:
     """Run naive baselines on validation origins only and verify the evaluation toolchain."""
+    context.logger.info("run_id=%s seed=%s stage=select config_hash=%s",
+                        context.run_id, context.seed, context.config.hash())
     gate_status = require_select_prerequisites(context)
     plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
     series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
@@ -864,11 +866,11 @@ def stage_select(context: RunContext) -> dict[str, Any]:
 
     output = pd.concat(output_rows, ignore_index=True)
     summary = {
-        "config_hash": context.config.hash(), "split": "validation",
+        "config_hash": context.config.hash(), "seed": context.seed, "split": "validation",
         "train_end": context.config.ml["split"]["train_end"],
         "val_end": context.config.ml["split"]["val_end"],
         "origins_requested_per_series": len(origins(plans[sorted(plans)[0]], "validation")),
-        "gate3_checked_at": gate_status["checked_at"], "series": sanity,
+        "gate3_source_fingerprint": gate_status["source_fingerprint"], "series": sanity,
     }
     reports_dir = context.project_root / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -1056,7 +1058,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("features", help="build Layer 2 features from prepared Layer 1")
     commands.add_parser("split", help="verify and persist the locked chronological split")
     commands.add_parser("check", help="run the leakage suite and verify real-data T09")
-    commands.add_parser("select", help="check Gate 2 and Gate 3 prerequisites for model selection")
+    commands.add_parser("select", help="evaluate validation baselines after Gate 2 and Gate 3 checks")
     args = parser.parse_args(argv)
     context = None
     try:

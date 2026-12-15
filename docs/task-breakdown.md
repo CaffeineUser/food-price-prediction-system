@@ -681,14 +681,15 @@ JALUR PARALEL:
 - **Hasil T5.1 (2026-12-14):** `train select` mengevaluasi naive dan seasonal naive melalui jalur rolling-origin rekursif bersama pada validasi saja, lalu menyimpan tabel dan ringkasan sanity lokal di `reports/` (diabaikan Git). Ketiga seri memperoleh `n_h=151` untuk setiap H1–H7. Prediksi naive konstan sama dengan `y(T)` pada semua 1.057 pasangan per seri; MAE per horizon cocok dengan hitung manual. MAE naive H1→H7 meningkat pada semua seri; rasio validasi beras 1,286, cabai 3,784, telur 1,605. Variasi beras H5 di bawah H4 sebesar Rp1,086 (rata-rata): penelusuran per origin menunjukkan 74 origin galat absolutnya menurun dan 75 meningkat, selisih total hanya -Rp164; tidak menunjukkan kerusakan hitung. Rasio beras validasi lebih rendah daripada tolok ukur EDA seluruh deret (~1,6×) karena periode dan populasi pengukuran berbeda; nilai EDA bukan ambang. Tidak memakai target uji.
 
 ### T5.2 — Kerangka `stage_select` dan penegakan prasyarat
-- [ ] **T5.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T4.3 | **Paralel:** Ya (dengan T5.1)
+- [x] **T5.2** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T4.3 | **Paralel:** Ya (dengan T5.1)
 - **Tujuan:** Orkestrasi `train select` yang idempoten dan menolak bila prasyarat tak terpenuhi.
 - **Langkah:** `RunContext` dipakai ulang; `select` menolak bila Gerbang 3 (`check`) atau entri split tidak ada; semua hasil ditulis ke `reports/`; log per `run_id`; seed dari `Config`; tidak memuat uji akhir (K7).
 - **Target:** `src/train.py`
 - **Output:** Sub-perintah `select` terkontrol.
 - **DoD:**
-  - [ ] Menjalankan ulang dengan masukan dan seed sama menghasilkan keluaran identik
-  - [ ] Data uji akhir tidak dimuat pada jalur `select`
+  - [x] Menjalankan ulang dengan masukan dan seed sama menghasilkan keluaran identik
+  - [x] Data uji akhir tidak dimuat pada jalur `select`
+- **Hasil T5.2 (2026-12-14):** Orkestrasi `select` menggunakan `RunContext`, menulis dua artefak validasi secara atomik di `reports/`, dan mencatat `run_id`, seed Config, serta `config_hash` pada log per-run. Seed dicatat untuk keterlacakan; baseline sendiri deterministik dan tidak memakai generator acak. Waktu Gate 3 tidak dimasukkan ke laporan deterministik; fingerprint sumber/config menjadi bukti prasyarat yang stabil. Tes menjalankan stage dua kali dan membandingkan byte laporan, menguji penolakan bukti Gerbang 3 kedaluwarsa, serta memberi harga uji nonnumerik setelah `val_end` untuk membuktikan evaluator hanya menerima riwayat validasi. Verifikasi: 8 tes fokus, `train check` (21 tes leakage dan T09 nyata), dan `train select` aktual pada tiga seri dengan 151 origin per seri.
 
 ### T5.3 — Latih tiga algoritma konfigurasi awal dan evaluasi validasi
 - [ ] **T5.3** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T5.1, T5.2 | **Paralel:** Tidak
@@ -1373,3 +1374,4 @@ Estimasi divalidasi ulang di akhir P1 (setelah kondisi data nyata diketahui) dan
 | 0.2.34 | 2026-12-14 | Tinjau bukti Gerbang 2 untuk tiga seri; margin minimum latih/validasi/uji terukur dan OD-07 mendahului `select`; rekomendasi lanjut P5 dicatat menunggu persetujuan pemilik proyek |
 | 0.2.35 | 2026-12-14 | Clear T4.4 setelah pemilik proyek menyetujui hasil Gerbang 2 dan mengizinkan P5 dimulai; tidak ada perubahan split atau training pada task ini |
 | 0.2.36 | 2026-12-14 | Clear T5.1: implementasikan evaluasi baseline validasi lewat forecasting rekursif bersama; verifikasi prediksi naive = y(T), MAE manual, n_h=151, dan telusuri variasi H4–H5 beras; tabel/diagnostik laporan lokal diabaikan Git |
+| 0.2.37 | 2026-12-14 | Clear T5.2: stabilkan artefak `select` terhadap metadata runtime, catat seed/config pada log dan laporan, serta buktikan byte-identical rerun dan cutoff data sebelum uji akhir; prasyarat Gerbang 2/3 tetap ditegakkan |
