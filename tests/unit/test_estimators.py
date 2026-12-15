@@ -81,6 +81,23 @@ def test_gradient_boosting_uses_configured_fixed_values_and_config_seed():
     assert estimator.max_depth == 3
 
 
+@pytest.mark.parametrize(
+    "name,config_key",
+    [("RandomForest", "random_forest"), ("GradientBoosting", "gradient_boosting")],
+)
+def test_initial_tree_hyperparameters_are_read_from_config(name, config_key):
+    cfg = load_config()
+    model_config = cfg.ml["models"][config_key]
+
+    estimator = make_estimator(name, dict(model_config["initial"]), seed=cfg.ml["seed"])
+
+    for parameter, value in model_config["initial"].items():
+        assert getattr(estimator, parameter) == value
+    for parameter, value in model_config["fixed"].items():
+        assert getattr(estimator, parameter) == value
+    assert estimator.random_state == cfg.ml["seed"]
+
+
 @pytest.mark.parametrize("name", ["RandomForest", "GradientBoosting"])
 def test_tree_factory_does_not_enable_oob_or_early_stopping(name):
     cfg = load_config()

@@ -496,10 +496,10 @@ Menggantikan signature tanpa injeksi konfigurasi pada `docs/ml-specification.md`
 Dampak: `src/forecasting.py`, pemanggil evaluator, tes T2.5/T2.6/T2.9/T2.12, serta dokumentasi kontrak.
 ```
 
-### T4.2 - Verifikasi split Gerbang 2 (2026-12-14T14:35:01+00:00)
+### T4.2 - Verifikasi split Gerbang 2 (2026-12-15T01:36:05+00:00)
 
 ```text
-[2026-12-14] Verifikasi T4.2: config_hash=89f57f4664f607aba3369e41cac8a4d9899f30d4517406e954915f92ed18c2d8; n_cal=1045; batas OD-07 dipertahankan.
+[2026-12-14] Verifikasi T4.2: config_hash=88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04; n_cal=1045; batas OD-07 dipertahankan.
 Hasil per seri (calendar days / label Lapisan 2 layak / origin): {"beras_medium__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}, "cabai_merah_keriting__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}, "telur_ayam_ras__sumut__konsumen_eceran": {"test": [157, 157, 151], "train": [731, 712], "validation": [157, 157, 151]}}.
 Keputusan pemilik proyek: T20 diperbarui dari estimasi 727 menjadi 712 baris label latih per seri, sesuai Lapisan 2 aktual; OD-07 (tanggal 2026-01-30 / 2026-07-06 / 2026-12-10) tidak berubah. Minimum latih, hari evaluasi, dan origin terpenuhi untuk semua seri.
 Menggantikan angka proyeksi 727 pada ml-specification.md bagian 14 T20 dan aritmetika historis OD-06 untuk jumlah label aktual; kebijakan imputasi OD-06 tidak berubah. Entri dicatat sebelum pelatihan pertama.
@@ -515,4 +515,15 @@ Batas OD-07 tetap train_end=2026-01-30, val_end=2026-07-06, test_end=2026-12-10.
 [2026-12-14T15:03:26+00:00] Persetujuan pemilik proyek: hasil Gerbang 2 diterima dan P5 disetujui untuk dimulai.
 Hasil tinjauan: lanjut ke P5. Tidak mengubah parameter, tanggal batas, cakupan seri, atau data.
 Tidak ada parameter, tanggal batas, cakupan seri, atau data yang diubah; tidak ada model dilatih.
+```
+
+### T5.3 — Pemetaan parameter awal model ke konfigurasi (2026-12-15)
+
+```text
+[2026-12-15] Keputusan pemilik proyek: tambahkan bagian `initial` untuk Random Forest dan Gradient Boosting pada `config/ml_config.yaml`, dengan nilai persis dari `docs/ml-specification.md` §5.3–5.4. Random Forest: max_depth=None, min_samples_leaf=3, max_features=1.0; n_estimators=300, bootstrap=True, dan n_jobs=-1 tetap berasal dari `fixed`, seed dari `ml_config.seed`. Gradient Boosting: n_estimators=300, learning_rate=0.05, max_depth=3; loss=squared_error, subsample=0.8, min_samples_leaf=5 tetap berasal dari `fixed`, seed dari `ml_config.seed`.
+Alasan: konfigurasi sebelumnya hanya menyimpan nilai fixed/grid dan tidak memiliki seluruh nilai awal pada spesifikasi; terutama GB 300 estimators tidak ada pada grid 200/400. Menambah pemetaan `initial` menjaga nilai model sesuai spesifikasi tanpa menulis parameter di kode dan tanpa mengubah ruang tuning.
+Mengoperasionalkan `ml-specification.md` §5.3–5.4 pada konfigurasi; tidak mengganti atau mengubah nilai spesifikasi. Pemilik proyek memilih opsi ini setelah konflik konfigurasi teridentifikasi pada T5.3.
+Dampak: model B0 untuk tiga seri memakai nilai awal spesifikasi; `config_hash` berubah, sehingga SplitPlan dan bukti Gerbang 3 harus diverifikasi ulang sebelum training.
+Tidak mengubah data, fitur, tanggal split, ruang grid, seed, maupun kriteria seleksi.
+Keputusan implementasi: Random Forest dilatih dengan `n_jobs` fixed dari konfigurasi ML, kemudian `n_jobs` prediksi validasinya diatur ke `app.runtime.rf_predict_n_jobs`. Ini hanya mengubah paralelisme saat recursive evaluation satu baris berulang, mengikuti pola performa pada `docs/architecture.md` §8.5; tidak mengubah estimator terlatih atau prediksi. Durasi `fit` tetap diukur sebelum pengaturan prediksi dan dicatat per seri/model/run.
 ```

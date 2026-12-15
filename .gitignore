@@ -16,6 +16,7 @@ logs/
 reports/runs/
 reports/baseline_validation.csv
 reports/baseline_validation_sanity.json
+reports/model_validation.csv
 __pycache__/
 *.py[cod]
 *$py.class
