@@ -105,6 +105,8 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
     feature_rows.append(post_train_row)
     pd.DataFrame(feature_rows).to_csv(context.processed_dir / f"features_{series_id}.csv", index=False)
 
+    fake_metrics = {"clear": False}
+
     def fake_evaluator(price, spec, origins, cfg, *, target_status, exclude_imputed_targets):
         assert price.index.max() == val_end
         if spec.algorithm == "RandomForest":
@@ -113,7 +115,12 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         for origin in origins:
             for step in range(1, horizon + 1):
                 target_date = origin + pd.Timedelta(days=step)
-                prediction = price.loc[origin] if spec.algorithm == "naive" else price.loc[target_date - pd.Timedelta(days=7)]
+                if spec.algorithm == "naive":
+                    prediction = price.loc[origin]
+                elif fake_metrics["clear"]:
+                    prediction = price.loc[origin] + 2 * (step - 1)
+                else:
+                    prediction = price.loc[target_date - pd.Timedelta(days=7)]
                 result_rows.append({
                     "origin": origin,
                     "h": step,
@@ -126,7 +133,7 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         return result
 
     monkeypatch.setattr(train, "require_select_prerequisites", lambda _: {
-        "checked_at": "ignored-runtime-metadata", "source_fingerprint": "stable-source-fingerprint"
+        "checked_at": "2020-01-01T00:00:00+00:00", "source_fingerprint": "stable-source-fingerprint"
     })
     monkeypatch.setattr(train, "rolling_origin_eval", fake_evaluator)
     try:
@@ -158,8 +165,51 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         assert alarm_report["status"] == "investigation_required"
         assert len(alarm_report["results"]) == 3
         assert summary["leakage_alarm_status"] == alarm_report["status"]
+        with pytest.raises(GateFailedError, match="bukti seleksi/alarm"):
+            train.stage_tune_random_forest(context)
         run_log = (context.run_logs_dir / f"{context.run_id}.log").read_text(encoding="utf-8")
         assert run_log.count("model_fit run_id=") == 6
         assert "fit_seconds=" in run_log
+
+        fake_metrics["clear"] = True
+        stage_select(context)
+        assert json.loads(alarm_path.read_text(encoding="utf-8"))["status"] == "clear"
+
+        class FakeForest:
+            def __init__(self, params):
+                self.params = params
+                self.n_jobs = -1
+
+            def fit(self, X, y):
+                return self
+
+            def set_params(self, **params):
+                for name, value in params.items():
+                    setattr(self, name, value)
+                return self
+
+        factory_calls = []
+
+        def fake_factory(name, params, seed):
+            assert name == "RandomForest"
+            assert seed == context.config.ml["seed"]
+            factory_calls.append(dict(params))
+            return FakeForest(dict(params))
+
+        monkeypatch.setattr(train, "make_estimator", fake_factory)
+        train.stage_tune_random_forest(context)
+        tuning_path = tmp_path / "reports" / f"tuning_{series_id}.csv"
+        first_tuning = tuning_path.read_bytes()
+        tuning = pd.read_csv(tuning_path)
+        train.stage_tune_random_forest(context)
+
+        assert tuning_path.read_bytes() == first_tuning
+        assert len(factory_calls) == 36
+        assert len(tuning) == 18 * (horizon + 2)
+        assert tuning["config"].nunique() == 18
+        assert tuning.groupby("config")["mae_macro"].nunique().eq(1).all()
+        assert set(tuning["h"].astype(str)) == {*(str(step) for step in range(1, horizon + 1)), "macro", "pooled"}
+        assert tuning.groupby("config")["n_train"].first().eq(712).all()
+        assert tuning.groupby("config")["origins_used"].first().eq(len(validation_origins)).all()
     finally:
         _close_context(context)

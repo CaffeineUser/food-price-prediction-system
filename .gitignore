@@ -18,6 +18,7 @@ reports/baseline_validation.csv
 reports/baseline_validation_sanity.json
 reports/model_validation.csv
 reports/leakage_alarm_validation.json
+reports/tuning_*.csv
 __pycache__/
 *.py[cod]
 *$py.class

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+from itertools import product
 import json
 import logging
 import math
@@ -1049,6 +1050,218 @@ def stage_select(context: RunContext) -> dict[str, Any]:
     return summary
 
 
+def _require_clear_validation_alarm(context: RunContext, gate_status: dict[str, Any],
+                                    series_ids: set[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Require fresh T5.3/T5.4 reports tied to current code, config, and inputs."""
+    reports_dir = context.project_root / "reports"
+    paths = {
+        "baseline_csv": reports_dir / "baseline_validation.csv",
+        "baseline_summary": reports_dir / "baseline_validation_sanity.json",
+        "model_csv": reports_dir / "model_validation.csv",
+        "alarm": reports_dir / "leakage_alarm_validation.json",
+    }
+    try:
+        baseline_summary = json.loads(paths["baseline_summary"].read_text(encoding="utf-8"))
+        alarm_report = json.loads(paths["alarm"].read_text(encoding="utf-8"))
+        baseline_metrics = pd.read_csv(paths["baseline_csv"])
+        model_metrics = pd.read_csv(paths["model_csv"])
+    except (OSError, UnicodeError, json.JSONDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise GateFailedError("Tuning RF ditolak: laporan T5.3/T5.4 belum tersedia atau tidak terbaca.",
+                              code="E-GATE", log_detail=str(exc)) from exc
+
+    expected_meta = {
+        "config_hash": context.config.hash(),
+        "train_end": str(context.config.ml["split"]["train_end"]),
+        "val_end": str(context.config.ml["split"]["val_end"]),
+    }
+    if (any(baseline_summary.get(key) != value for key, value in expected_meta.items())
+            or any(alarm_report.get(key) != value for key, value in expected_meta.items())
+            or baseline_summary.get("split") != "validation"
+            or baseline_summary.get("gate3_source_fingerprint") != gate_status.get("source_fingerprint")
+            or baseline_summary.get("leakage_alarm_status") != "clear"
+            or alarm_report.get("split") != "validation"):
+        raise GateFailedError("Tuning RF ditolak: bukti seleksi/alarm tidak cocok dengan split atau Gerbang 3 terkini.",
+                              code="E-GATE", log_detail="stale or mismatched validation report metadata")
+
+    # A report must postdate Gate 3 and all source files used for model selection.
+    try:
+        gate_checked_at = datetime.fromisoformat(str(gate_status["checked_at"]))
+        gate_timestamp = gate_checked_at.timestamp()
+        report_timestamp = min(path.stat().st_mtime for path in paths.values())
+        input_paths = [context.prices_clean_path,
+                       *(context.processed_dir / f"features_{series_id}.csv" for series_id in series_ids),
+                       *(context.processed_dir / f"split_plan_{series_id}.json" for series_id in series_ids)]
+        input_timestamp = max(path.stat().st_mtime for path in input_paths)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise GateFailedError("Tuning RF ditolak: bukti waktu seleksi/Gerbang 3 tidak lengkap.",
+                              code="E-GATE", log_detail=str(exc)) from exc
+    if report_timestamp < gate_timestamp or report_timestamp < input_timestamp:
+        raise GateFailedError("Tuning RF ditolak: laporan T5.3/T5.4 lebih lama daripada input atau Gerbang 3.",
+                              code="E-GATE", log_detail="validation reports must be regenerated with train select")
+
+    try:
+        expected_alarm = check_suspicious_validation_results(model_metrics, baseline_metrics, context.config)
+    except (TypeError, ValueError) as exc:
+        raise GateFailedError("Tuning RF ditolak: metrik validasi tidak dapat memverifikasi status alarm.",
+                              code="E-GATE", log_detail=str(exc)) from exc
+    if (alarm_report.get("status") != expected_alarm["status"]
+            or alarm_report.get("results") != expected_alarm["results"]):
+        raise GateFailedError("Tuning RF ditolak: laporan alarm tidak cocok dengan metrik validasi.",
+                              code="E-GATE", log_detail="leakage alarm report/metrics mismatch")
+    if expected_alarm["status"] != "clear":
+        raise GateFailedError("Tuning RF dihentikan karena alarm leakage validasi aktif; investigasi wajib dilakukan.",
+                              code="E-GATE", log_detail=str(paths["alarm"]))
+
+    expected_series = set(series_ids)
+    if set(baseline_summary.get("series", {})) != expected_series:
+        raise GateFailedError("Tuning RF ditolak: seri pada laporan validasi tidak lengkap.", code="E-GATE")
+    model_pairs = set(zip(model_metrics["series_id"].astype(str), model_metrics["model"].astype(str)))
+    expected_pairs = {(series_id, model) for series_id in expected_series
+                      for model in ("LinearRegression", "RandomForest", "GradientBoosting")}
+    if model_pairs != expected_pairs:
+        raise GateFailedError("Tuning RF ditolak: laporan validasi awal tidak memuat semua model/seri.",
+                              code="E-GATE", log_detail=f"expected={sorted(expected_pairs)}, actual={sorted(model_pairs)}")
+    return baseline_metrics, model_metrics
+
+
+def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
+    """Tune every configured RF grid point by recursive rolling-origin validation."""
+    context.logger.info("run_id=%s seed=%s stage=tune_rf config_hash=%s",
+                        context.run_id, context.seed, context.config.hash())
+    gate_status = require_select_prerequisites(context)
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
+    if not series_ids:
+        raise GateFailedError("Tuning RF ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
+    _require_clear_validation_alarm(context, gate_status, series_ids)
+
+    plans = {series_id: _validation_split_plan(context, series_id) for series_id in sorted(series_ids)}
+    val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
+    histories = _read_validation_history(context, series_ids, val_end)
+    if set(histories) != set(plans):
+        raise DataValidationError("Seri Lapisan 1 tidak cocok dengan seri SplitPlan untuk tuning RF.",
+                                  code="E-TUNE-INPUT")
+
+    rf_config = context.config.ml["models"]["random_forest"]
+    grid = rf_config["grid"]
+    grid_names = ("max_depth", "min_samples_leaf", "max_features")
+    if set(grid) != set(grid_names):
+        raise GateFailedError("Grid RF harus tepat memakai max_depth, min_samples_leaf, dan max_features.",
+                              code="E-GATE", log_detail=f"grid keys={sorted(grid)}")
+    combinations = [dict(zip(grid_names, values)) for values in product(*(grid[name] for name in grid_names))]
+    if len(combinations) != 18 or len({tuple(params[name] for name in grid_names) for params in combinations}) != 18:
+        raise GateFailedError("Grid RF harus memuat tepat 18 kombinasi unik sesuai spesifikasi.", code="E-GATE",
+                              log_detail=f"observed combinations={len(combinations)}")
+
+    horizon = int(context.config.ml["horizon"])
+    exclude_imputed = bool(context.config.ml["eval"]["exclude_imputed_targets"])
+    min_train_rows = int(context.config.data_spec["gate"]["min_train_rows"])
+    tuning_reports: dict[str, Path] = {}
+    output_summary = {"status": "clear", "config_hash": context.config.hash(), "seed": context.seed,
+                      "split": "validation", "train_end": context.config.ml["split"]["train_end"],
+                      "val_end": context.config.ml["split"]["val_end"], "grid_size": len(combinations),
+                      "series": {}}
+
+    for series_id in sorted(series_ids):
+        plan = plans[series_id]
+        price, status = histories[series_id]
+        val_origins = origins(plan, "validation")
+        expected_eval = _expected_naive_evaluation(price, status, val_origins, horizon, exclude_imputed)
+        expected_pairs = (expected_eval.loc[:, ["origin", "h"]]
+                          .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+        expected_n = expected_eval.groupby("h").size().reindex(range(1, horizon + 1), fill_value=0).astype(int)
+        train_frame = _read_training_features(context, series_id, plan.train_end)
+        expected_train_rows = _expected_training_rows(context, series_id)
+        if len(train_frame) != expected_train_rows or len(train_frame) < min_train_rows:
+            raise GateFailedError("Jumlah baris latih RF tidak sesuai Gerbang 2 atau minimum.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, observed={len(train_frame)}, "
+                                  f"split_plan={expected_train_rows}, minimum={min_train_rows}")
+        train_x, train_y = train_frame.loc[:, list(FEATURE_NAMES)], train_frame["target"]
+        records: list[pd.DataFrame] = []
+        candidate_summaries = []
+
+        for index, params in enumerate(combinations, start=1):
+            candidate_id = f"rf_{index:02d}"
+            estimator = make_estimator("RandomForest", params, context.seed)
+            fit_started = perf_counter()
+            try:
+                estimator.fit(train_x, train_y)
+            except (TypeError, ValueError) as exc:
+                raise GateFailedError("Pelatihan kandidat grid Random Forest gagal.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, candidate={candidate_id}: {exc}") from exc
+            fit_seconds = perf_counter() - fit_started
+            eval_n_jobs = int(context.config.app["runtime"]["rf_predict_n_jobs"])
+            estimator.set_params(n_jobs=eval_n_jobs)
+            spec = ForecastSpec(
+                series_id=series_id, estimator=estimator, feature_names=tuple(FEATURE_NAMES), target_mode="level",
+                unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm="RandomForest",
+                model_version=f"T5.5-{candidate_id}", train_price_min=float(train_y.min()),
+                train_price_max=float(train_y.max()),
+            )
+            eval_started = perf_counter()
+            evaluation = rolling_origin_eval(price, spec, val_origins, context.config,
+                                             target_status=status, exclude_imputed_targets=exclude_imputed)
+            eval_seconds = perf_counter() - eval_started
+            metrics = compute_metrics(evaluation, context.config)
+            observed_n = metrics.set_index("h")["n"].reindex(range(1, horizon + 1), fill_value=0).astype(int)
+            candidate_pairs = (evaluation.loc[:, ["origin", "h"]]
+                               .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+            origins_used = int(evaluation.attrs.get("origins_used", 0))
+            if (not observed_n.equals(expected_n) or origins_used != len(val_origins)
+                    or int(evaluation.attrs.get("origins_excluded", 0))
+                    or int(evaluation.attrs.get("pairs_excluded", 0)) != int(expected_eval.attrs.get("pairs_excluded", 0))
+                    or not candidate_pairs.equals(expected_pairs)):
+                raise GateFailedError("Kandidat RF tidak memakai pasangan/origin validasi identik.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, candidate={candidate_id}, "
+                                      f"origins={origins_used}/{len(val_origins)}, pairs={len(candidate_pairs)}/"
+                                      f"{len(expected_pairs)}")
+
+            metric_rows = metrics.copy()
+            mae_macro = float(metric_rows.loc[metric_rows["h"].eq("macro"), "MAE"].iloc[0])
+            metric_rows.insert(0, "series_id", series_id)
+            metric_rows.insert(1, "model", "RandomForest")
+            metric_rows.insert(2, "config", candidate_id)
+            metric_rows.insert(3, "split", "validation")
+            for name in grid_names:
+                # Store null depth explicitly; a blank CSV cell would be ambiguous.
+                metric_rows[name] = "None" if name == "max_depth" and params[name] is None else params[name]
+            metric_rows["mae_macro"] = mae_macro
+            metric_rows["config_hash"] = context.config.hash()
+            metric_rows["seed"] = context.seed
+            metric_rows["n_train"] = len(train_frame)
+            metric_rows["train_start"] = train_frame.index.min().date().isoformat()
+            metric_rows["train_end"] = plan.train_end.date().isoformat()
+            metric_rows["origins_requested"] = len(val_origins)
+            metric_rows["origins_used"] = origins_used
+            metric_rows["pairs_excluded"] = int(evaluation.attrs.get("pairs_excluded", 0))
+            metric_rows["origin_start"] = val_origins.min().date().isoformat()
+            metric_rows["origin_end"] = val_origins.max().date().isoformat()
+            records.append(metric_rows)
+            candidate_summaries.append({"config": candidate_id, **params, "MAE_macro": mae_macro})
+            context.logger.info(
+                "rf_tuning_candidate run_id=%s series_id=%s config=%s params=%s MAE_macro=%.10f "
+                "train_rows=%d origins=%d pairs=%d fit_seconds=%.6f eval_seconds=%.6f",
+                context.run_id, series_id, candidate_id, params, mae_macro, len(train_frame), origins_used,
+                len(candidate_pairs), fit_seconds, eval_seconds,
+            )
+
+        tuning_frame = pd.concat(records, ignore_index=True)
+        destination = context.project_root / "reports" / f"tuning_{series_id}.csv"
+        _write_baseline_csv_atomic(tuning_frame, destination)
+        tuning_reports[series_id] = destination
+        output_summary["series"][series_id] = {
+            "n_train": len(train_frame), "origins": len(val_origins), "pairs_per_candidate": len(expected_pairs),
+            "candidates": candidate_summaries,
+        }
+        context.logger.info("rf_tuning_report series_id=%s candidates=%d rows=%d report=%s",
+                            series_id, len(combinations), len(tuning_frame), destination)
+
+    context.logger.info("rf_tuning_complete run_id=%s series=%d grid_size=%d reports=%s",
+                        context.run_id, len(series_ids), len(combinations),
+                        {series_id: path.name for series_id, path in tuning_reports.items()})
+    return output_summary
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -1225,6 +1438,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("split", help="verify and persist the locked chronological split")
     commands.add_parser("check", help="run the leakage suite and verify real-data T09")
     commands.add_parser("select", help="evaluate validation baselines after Gate 2 and Gate 3 checks")
+    commands.add_parser("tune-rf", help="tune all configured Random Forest combinations on validation")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -1243,6 +1457,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "select":
             stage_select(context)
+            return 0
+        if args.command == "tune-rf":
+            stage_tune_random_forest(context)
             return 0
         return 0
     except OfflineError as exc:
