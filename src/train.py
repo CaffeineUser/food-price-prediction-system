@@ -48,7 +48,7 @@ from src.preprocessing import (
 from src.quality import QualityContext, QualityReport, run_checks, write_quality_reports
 from src.raw_manifest import RawManifestVerification, result_messages, verify_raw_manifest
 from src.schemas import ForecastSpec
-from src.splits import SplitPlan, make_split, origins
+from src.splits import SplitPlan, expanding_folds, make_split, origins
 
 
 # Explicit source schema formats from data-spec §4.1; unknown sources fail rather than guess.
@@ -1394,6 +1394,183 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
     return output_summary
 
 
+def _summarize_cv_stability(results: pd.DataFrame, series_ids: set[str], horizon: int,
+                           win_threshold: float, horizon_tolerance: float) -> pd.DataFrame:
+    """Compare each candidate with the naive baseline from the same series and fold."""
+    summary_rows = []
+    for series_id in sorted(series_ids):
+        current = results.loc[results.series_id.eq(series_id)]
+        naive = current.loc[current.model.eq("naive")].set_index("fold")
+        if naive.empty or naive.index.has_duplicates:
+            raise GateFailedError("CV stabilitas membutuhkan satu baseline naive per fold.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}")
+        for model_name, group in current.loc[~current.model.eq("naive")].groupby("model", sort=True):
+            group = group.sort_values("fold").copy()
+            if group.fold.duplicated().any() or set(group.fold) != set(naive.index):
+                raise GateFailedError("Lipatan kandidat CV tidak lengkap atau tidak cocok dengan baseline naive.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={model_name}")
+            naive_by_fold = naive.loc[group.fold]
+            group["naive_MAE_macro"] = naive_by_fold.MAE_macro.to_numpy()
+            group["K4a_win"] = group.MAE_macro < group.naive_MAE_macro
+            group["K4a_win_rate"] = float(group.K4a_win.mean())
+            group["K4a_pass"] = group.K4a_win_rate.iloc[0] >= win_threshold
+            h4b = []
+            for h in range(1, horizon + 1):
+                naive_col = f"naive_MAE_h{h}"
+                group[naive_col] = naive_by_fold[f"MAE_h{h}"].to_numpy()
+                pass_col = f"K4b_h{h}_pass"
+                group[pass_col] = group[f"MAE_h{h}"] <= horizon_tolerance * group[naive_col]
+                h4b.append(pass_col)
+            group["K4b_pass"] = group[h4b].all(axis=1)
+            summary_rows.append(group)
+    if not summary_rows:
+        raise GateFailedError("Tidak ada kandidat untuk diringkas pada CV stabilitas.", code="E-GATE")
+    return pd.concat(summary_rows, ignore_index=True)
+
+
+def stage_cv_stability(context: RunContext) -> dict[str, Any]:
+    """Evaluate configured candidates on expanding folds and calculate K4a/K4b."""
+    gate_status = require_select_prerequisites(context)
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
+    if not series_ids:
+        raise GateFailedError("CV stabilitas ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
+    _require_clear_validation_alarm(context, gate_status, series_ids)
+
+    val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
+    histories = _read_validation_history(context, series_ids, val_end)
+    horizon = int(context.config.ml["horizon"])
+    min_train_rows = int(context.config.data_spec["gate"]["min_train_rows"])
+    exclude_imputed = bool(context.config.ml["eval"]["exclude_imputed_targets"])
+    cv_cfg = context.config.ml["cv"]
+    selection_cfg = context.config.ml["selection"]
+    fold_records: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {
+        "config_hash": context.config.hash(), "gate3_source_fingerprint": gate_status["source_fingerprint"],
+        "split": "train_plus_validation_only", "folds": int(cv_cfg["folds"]),
+        "block_days": int(cv_cfg["block_days"]), "series": {},
+    }
+
+    for series_id in sorted(series_ids):
+        price, status = histories[series_id]
+        folds = expanding_folds(price.index, context.config)
+        if len(folds) != int(cv_cfg["folds"]):
+            raise GateFailedError("Jumlah fold expanding-window tidak sesuai konfigurasi.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, folds={len(folds)}")
+        for fold_no, fold in enumerate(folds, start=1):
+            if fold.evaluation_end > val_end or fold.evaluation_start <= fold.train_end:
+                raise GateFailedError("Batas fold CV melanggar isolasi kronologis.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, fold={fold_no}")
+            train_frame = _read_training_features(context, series_id, fold.train_end)
+            expected_train = int((train_frame.index <= fold.train_end).sum())
+            if expected_train != len(train_frame) or len(train_frame) < min_train_rows:
+                raise GateFailedError("Baris latih fold CV tidak memenuhi batas/minimum.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, fold={fold_no}")
+            train_x, train_y = train_frame.loc[:, list(FEATURE_NAMES)], train_frame["target"]
+            fold_origins = pd.date_range(fold.train_end, fold.evaluation_end - pd.Timedelta(days=horizon), freq="D")
+            expected_origin_count = int(cv_cfg["block_days"]) - horizon + 1
+            if len(fold_origins) != expected_origin_count:
+                raise GateFailedError("Jumlah origin fold CV tidak sesuai blok dan horizon.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, fold={fold_no}, origins={len(fold_origins)}")
+
+            candidates: list[tuple[str, str, dict[str, Any]]] = [("naive", "naive", {})]
+            candidates.append(("LinearRegression_B0", "LinearRegression", {}))
+            candidates.append(("RandomForest_B0", "RandomForest",
+                               dict(context.config.ml["models"]["random_forest"]["initial"])))
+            candidates.append(("GradientBoosting_B0", "GradientBoosting",
+                               dict(context.config.ml["models"]["gradient_boosting"]["initial"])))
+            for algorithm, model_key, prefix in (("RandomForest", "random_forest", "tuning_rf_"),
+                                                  ("GradientBoosting", "gradient_boosting", "tuning_gb_")):
+                tuning_path = context.project_root / "reports" / f"{prefix}{series_id}.csv"
+                try:
+                    tuning = pd.read_csv(tuning_path)
+                except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+                    raise GateFailedError("CV stabilitas membutuhkan laporan tuning T5.5 dan T5.6.",
+                                          code="E-GATE", log_detail=f"{tuning_path.name}: {exc}") from exc
+                if (set(tuning["split"].astype(str)) != {"validation"}
+                        or set(tuning["series_id"].astype(str)) != {series_id}
+                        or tuning["config_hash"].astype(str).nunique() != 1
+                        or tuning["config_hash"].astype(str).iloc[0] != context.config.hash()):
+                    raise GateFailedError("Laporan tuning CV tidak cocok dengan seri/konfigurasi aktif.",
+                                          code="E-GATE", log_detail=tuning_path.name)
+                param_names = tuple(context.config.ml["models"][model_key]["grid"])
+                macro = tuning.loc[tuning["h"].astype(str).eq("macro")]
+                expected_grid = int(math.prod(len(context.config.ml["models"][model_key]["grid"][k])
+                                              for k in param_names))
+                if len(macro) != expected_grid or macro["config"].nunique() != expected_grid:
+                    raise GateFailedError("Grid tuning tidak lengkap untuk CV stabilitas.", code="E-GATE",
+                                          log_detail=f"{tuning_path.name}: macro={len(macro)}, expected={expected_grid}")
+                for _, row in macro.iterrows():
+                    params: dict[str, Any] = {}
+                    for name in param_names:
+                        value = row[name]
+                        if name == "max_depth" and str(value) in {"None", "nan"}:
+                            value = None
+                        elif name in {"max_depth", "min_samples_leaf", "n_estimators"}:
+                            value = int(value)
+                        else:
+                            value = float(value)
+                        params[name] = value
+                    candidates.append((f"{algorithm}_{row['config']}", algorithm, params))
+
+            for candidate_name, algorithm, params in candidates:
+                if algorithm == "naive":
+                    estimator, features = NaiveEstimator(), ("lag_1",)
+                else:
+                    estimator = make_estimator(algorithm, params, context.seed)
+                    try:
+                        estimator.fit(train_x, train_y)
+                    except (TypeError, ValueError) as exc:
+                        raise GateFailedError("Pelatihan kandidat fold CV gagal.", code="E-GATE",
+                                              log_detail=f"series={series_id}, fold={fold_no}, candidate={candidate_name}: {exc}") from exc
+                    features = tuple(FEATURE_NAMES)
+                    if algorithm == "RandomForest":
+                        estimator.set_params(n_jobs=int(context.config.app["runtime"]["rf_predict_n_jobs"]))
+                spec = ForecastSpec(
+                    series_id=series_id, estimator=estimator, feature_names=features, target_mode="level",
+                    unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm=algorithm,
+                    model_version=f"T5.7-{candidate_name}-fold-{fold_no}",
+                    train_price_min=float(train_y.min()), train_price_max=float(train_y.max()),
+                )
+                evaluation = rolling_origin_eval(price, spec, fold_origins, context.config,
+                                                 target_status=status, exclude_imputed_targets=exclude_imputed)
+                if (int(evaluation.attrs.get("origins_used", 0)) != len(fold_origins)
+                        or int(evaluation.attrs.get("origins_excluded", 0)) != 0):
+                    raise GateFailedError("CV fold kehilangan origin forecast.", code="E-GATE",
+                                          log_detail=f"series={series_id}, fold={fold_no}, model={candidate_name}")
+                metrics = compute_metrics(evaluation, context.config).set_index("h")
+                row: dict[str, Any] = {
+                    "series_id": series_id, "model": candidate_name, "algorithm": algorithm,
+                    "fold": fold_no, "train_end": fold.train_end.date().isoformat(),
+                    "evaluation_start": fold.evaluation_start.date().isoformat(),
+                    "evaluation_end": fold.evaluation_end.date().isoformat(),
+                    "n_train": len(train_frame), "origins": len(fold_origins),
+                    "pairs": len(evaluation), "MAE_macro": float(metrics.loc["macro", "MAE"]),
+                }
+                for h in range(1, horizon + 1):
+                    row[f"MAE_h{h}"] = float(metrics.loc[h, "MAE"])
+                fold_records.append(row)
+                context.logger.info("cv_stability_fold series_id=%s fold=%d model=%s train_rows=%d origins=%d pairs=%d",
+                                    series_id, fold_no, candidate_name, len(train_frame), len(fold_origins), len(evaluation))
+
+    results = pd.DataFrame(fold_records)
+    win_threshold = float(selection_cfg["cv_min_win_rate"])
+    horizon_tolerance = float(selection_cfg["horizon_tolerance_vs_naive"])
+    final = _summarize_cv_stability(results, series_ids, horizon, win_threshold, horizon_tolerance)
+    report_path = context.project_root / "reports" / "cv_stability.csv"
+    _write_baseline_csv_atomic(final, report_path)
+    summary = {
+        "config_hash": context.config.hash(), "gate3_source_fingerprint": gate_status["source_fingerprint"],
+        "split": "train_plus_validation_only", "folds": int(cv_cfg["folds"]),
+        "block_days": int(cv_cfg["block_days"]), "K4a_win_rate_threshold": win_threshold,
+        "K4b_horizon_tolerance": horizon_tolerance,
+        "series": {series_id: {"candidate_count": int(final.loc[final.series_id.eq(series_id), "model"].nunique()),
+                                "folds": int(final.loc[final.series_id.eq(series_id), "fold"].nunique())}
+                   for series_id in sorted(series_ids)},
+    }
+    _write_json_atomic(summary, context.project_root / "reports" / "cv_stability_summary.json")
+    return summary
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -1572,6 +1749,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("select", help="evaluate validation baselines after Gate 2 and Gate 3 checks")
     commands.add_parser("tune-rf", help="tune all configured Random Forest combinations on validation")
     commands.add_parser("tune-gb", help="tune all configured Gradient Boosting combinations on validation")
+    commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -1596,6 +1774,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "tune-gb":
             stage_tune_gradient_boosting(context)
+            return 0
+        if args.command == "cv-stability":
+            stage_cv_stability(context)
             return 0
         return 0
     except OfflineError as exc:

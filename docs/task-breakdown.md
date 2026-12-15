@@ -735,13 +735,14 @@ JALUR PARALEL:
 - **Hasil T5.6 (2026-12-15):** `python -m src.train tune-gb` menjalankan grid penuh 12 konfigurasi Gradient Boosting untuk masing-masing tiga seri; tiap kandidat dilatih pada 712 target hingga `train_end=2026-01-30` dan dievaluasi rekursif di validasi dengan 151 origin/1.057 pasangan. Setiap laporan `reports/tuning_gb_<series_id>.csv` memuat 108 baris (12 konfigurasi × H1–H7, macro, pooled). Parameter tetap berasal dari konfigurasi; tidak menggunakan early stopping/validasi acak. Semua laporan lokal diabaikan Git dan tidak ada target uji yang dipakai.
 
 ### T5.7 — CV expanding-window dan stabilitas (K4a/K4b)
-- [ ] **T5.7** | **Prioritas:** High | **Estimasi:** 2,5 jam | **Dependensi:** T5.5, T5.6, **[KONFIRMASI KK-05]** | **Paralel:** Tidak
+- [x] **T5.7** | **Prioritas:** High | **Estimasi:** 2,5 jam | **Dependensi:** T5.5, T5.6, KK-05 diputuskan | **Paralel:** Tidak
 - **Tujuan:** Mengukur stabilitas antarlipatan dan antarhorizon.
 - **Langkah:** **Putuskan `K` dan panjang blok sebelum melihat hasil** (pada data ±365 hari, turunkan `K` ke 3 bila blok tak muat; catat di `DECISIONS.md`); jalankan CV kronologis pada latih+validasi; hitung K4a (model < naive di ≥ 75% lipatan) dan K4b (tidak ada `MAE_h` > 1,10 × naive).
 - **Target:** `src/splits.py`, `src/train.py`
 - **Output:** Statistik stabilitas per kandidat.
 - **DoD:**
-  - [ ] Konfigurasi CV tercatat sebelum hasil dilihat; uji akhir tidak terlibat
+  - [x] Konfigurasi CV tercatat sebelum hasil dilihat; uji akhir tidak terlibat
+- **Hasil T5.7 (2026-12-15):** CV expanding-window K=4 dengan blok 60 hari diputuskan di KK-05 sebelum run; `python -m src.train cv-stability` selesai untuk tiga seri, 33 kandidat ML per seri (baseline awal dan seluruh grid RF/GB) dibandingkan dengan naive pada setiap fold. Laporan lokal `reports/cv_stability.csv` berisi 396 baris dengan 4 fold/kandidat dan 54 origin/fold; fold pertama menghasilkan 371 pasangan setelah target imputasi dikecualikan, sedangkan fold lain 378. Semua fold hanya menggunakan latih+validasi dan berakhir paling lambat `val_end=2026-07-06`; target uji tidak dibaca. K4a dan K4b dihitung memakai ambang konfigurasi 0,75 dan 1,10. Tidak ada kandidat yang lulus K4a maupun K4b pada ketiga seri; hasil ini dicatat apa adanya untuk seleksi T5.9, tanpa melonggarkan ambang. Verifikasi: audit laporan/hash/batas tanggal lulus; tes fokus 6 lulus; `python -m src.train check` lulus dengan 21 tes leakage dan T09 untuk ketiga seri. Laporan CSV/JSON berada di `reports/` lokal yang diabaikan Git.
 
 ### T5.8 — Ablasi E1–E3 (opsional)
 - [ ] **T5.8** | **Prioritas:** Low | **Estimasi:** 3,0 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.5, T5.6)
