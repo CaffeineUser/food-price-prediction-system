@@ -715,13 +715,14 @@ JALUR PARALEL:
 ## E5.2 — Tuning dan seleksi
 
 ### T5.5 — Tuning Random Forest
-- [ ] **T5.5** | **Prioritas:** High | **Estimasi:** 2,5 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.6, T5.8)
+- [x] **T5.5** | **Prioritas:** High | **Estimasi:** 2,5 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.6, T5.8)
 - **Tujuan:** Grid 18 kombinasi (`max_depth`, `min_samples_leaf`, `max_features`).
 - **Langkah:** Kriteria `MAE_macro` rekursif 7 hari pada validasi; tanpa `KFold` acak/`GridSearchCV` acak; simpan semua kombinasi dan skornya. Bila total waktu terlalu lama, kurangi grid **sebelum** melihat hasil.
 - **Target:** `src/train.py`, `reports/tuning_<series_id>.csv`
 - **Output:** Hasil tuning RF.
 - **DoD:**
-  - [ ] Hanya data latih/validasi dipakai; semua kombinasi tercatat
+  - [x] Hanya data latih/validasi dipakai; semua kombinasi tercatat
+- **Hasil T5.5 (2026-12-15):** `python -m src.train tune-rf` menjalankan grid penuh 18 kombinasi untuk masing-masing tiga seri; setiap kandidat dilatih hanya pada 712 target sampai `train_end=2026-01-30` dan dievaluasi rekursif pada validasi (151 origin, 1.057 pasangan). Masing-masing laporan `reports/tuning_<series_id>.csv` memuat 162 baris: 18 konfigurasi × H1–H7, macro, dan pooled. Output lokal diabaikan Git. Semua hasil memakai konfigurasi, seed, split, dan pasangan origin yang sama; tidak memakai target uji.
 
 ### T5.6 — Tuning Gradient Boosting
 - [ ] **T5.6** | **Prioritas:** High | **Estimasi:** 2,0 jam | **Dependensi:** T5.4 | **Paralel:** Ya (dengan T5.5, T5.8)
