@@ -23,7 +23,7 @@ import pandas as pd
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import DataValidationError, GateFailedError, LeakageTestFailedError, OfflineError
-from src.evaluate import compute_metrics, rolling_origin_eval
+from src.evaluate import check_suspicious_validation_results, compute_metrics, rolling_origin_eval
 from src.estimators import NaiveEstimator, SeasonalNaive7Estimator, make_estimator
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
@@ -1025,13 +1025,27 @@ def stage_select(context: RunContext) -> dict[str, Any]:
     csv_path = reports_dir / "baseline_validation.csv"
     json_path = reports_dir / "baseline_validation_sanity.json"
     _write_baseline_csv_atomic(output, csv_path)
-    _write_json_atomic(summary, json_path)
     model_output = pd.concat(initial_model_rows, ignore_index=True)
     model_path = reports_dir / "model_validation.csv"
     _write_baseline_csv_atomic(model_output, model_path)
+    alarm_report = check_suspicious_validation_results(model_output, output, context.config)
+    alarm_report.update({
+        "config_hash": context.config.hash(), "train_end": context.config.ml["split"]["train_end"],
+        "val_end": context.config.ml["split"]["val_end"],
+    })
+    alarm_path = reports_dir / "leakage_alarm_validation.json"
+    _write_json_atomic(alarm_report, alarm_path)
+    context.logger.log(logging.WARNING if alarm_report["status"] != "clear" else logging.INFO,
+                       "validation_leakage_alarm status=%s report=%s", alarm_report["status"], alarm_path)
     context.logger.info("validation results written series=%d baseline_rows=%d model_rows=%d "
-                        "baseline_csv=%s sanity=%s model_csv=%s",
-                        len(series_ids), len(output), len(model_output), csv_path, json_path, model_path)
+                        "baseline_csv=%s sanity=%s model_csv=%s alarm_report=%s alarm_status=%s",
+                        len(series_ids), len(output), len(model_output), csv_path, json_path, model_path,
+                        alarm_path, alarm_report["status"])
+    summary["leakage_alarm_status"] = alarm_report["status"]
+    _write_json_atomic(summary, json_path)
+    if alarm_report["status"] != "clear":
+        raise GateFailedError("Alarm hasil validasi aktif; hentikan sebelum tuning dan tinjau laporan serta tes T01–T03.",
+                              code="E-GATE", log_detail=str(alarm_path))
     return summary
 
 

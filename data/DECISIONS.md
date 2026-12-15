@@ -527,3 +527,19 @@ Dampak: model B0 untuk tiga seri memakai nilai awal spesifikasi; `config_hash` b
 Tidak mengubah data, fitur, tanggal split, ruang grid, seed, maupun kriteria seleksi.
 Keputusan implementasi: Random Forest dilatih dengan `n_jobs` fixed dari konfigurasi ML, kemudian `n_jobs` prediksi validasinya diatur ke `app.runtime.rf_predict_n_jobs`. Ini hanya mengubah paralelisme saat recursive evaluation satu baris berulang, mengikuti pola performa pada `docs/architecture.md` §8.5; tidak mengubah estimator terlatih atau prediksi. Durasi `fit` tetap diukur sebelum pengaturan prediksi dan dicatat per seri/model/run.
 ```
+
+---
+
+### T5.4 — Kriteria alarm validasi (2026-12-15)
+
+```text
+[2026-12-15] Keputusan pemilik proyek: operasionalkan hanya kriteria alarm numerik yang sudah ditetapkan; jangan membuat ambang untuk “validasi jauh lebih baik daripada latih” atau “H1 hampir identik dengan aktual”.
+
+Acuan: `ml-specification.md` §10.2 dan §13 menetapkan skill H1 vs naive >25% sebagai pemicu investigasi. Ini menggantikan angka >50% yang masih tertulis pada langkah T5.4 di `task-breakdown.md`. MAE tidak naik dari H1 ke H7 diartikan sebagai `MAE_h7 <= MAE_h1`. Kedua aturan adalah alarm investigasi, bukan bukti leakage atau kriteria seleksi.
+
+Implementasi T5.4 menghasilkan `reports/leakage_alarm_validation.json` dari metrik validasi saja. Pemeriksaan menolak masukan split selain validation dan melaporkan skill H1, MAE H1/H7, threshold, serta alarm per seri/model. Dua pemeriksaan kualitatif dicatat `not_scored_without_approved_thresholds`.
+
+Bukti data aktual (ml-spec v0.2.3): sembilan pasangan seri/model (tiga model awal × tiga seri), masing-masing 151 origin dan 1.057 pasangan validasi. Semua skill H1 di bawah atau sama dengan ambang 25% (rentang −25,69% sampai +8,78%); seluruh MAE H7 lebih tinggi daripada H1. Status sembilan kandidat dan laporan agregat: `clear`, tanpa alarm aktif. Karena tidak ada alarm, T01–T03 tidak memerlukan penelusuran insiden. Regresi 780 tes lulus; `train check` lulus 21 tes leakage/T09; `train select` selesai.
+
+Dampak: task-breakdown T5.4 memakai ambang 25%, T5.4 dinyatakan selesai menurut DoD “tidak ada alarm aktif”. Tidak ada data uji yang digunakan dan tuning belum dijalankan.
+```

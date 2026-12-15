@@ -185,3 +185,60 @@ def classify_vs_naive(
         "delta_mae_macro": delta_mae_macro,
         "category": category,
     }
+
+
+def check_suspicious_validation_results(model_metrics: pd.DataFrame, naive_metrics: pd.DataFrame, cfg) -> dict:
+    """Flag the two numeric validation alarms fixed by ml-spec §10.2.
+
+    Inputs contain metric rows for validation only. This heuristic triggers an
+    investigation; it does not establish leakage or participate in selection.
+    """
+    required = {"series_id", "model", "split", "h", "MAE"}
+    for label, frame in (("model_metrics", model_metrics), ("naive_metrics", naive_metrics)):
+        missing = required.difference(frame.columns)
+        if missing:
+            raise ValueError(f"{label} kehilangan kolom wajib: {sorted(missing)}")
+        if frame.empty or frame["split"].ne("validation").any():
+            raise ValueError(f"{label} harus memuat hasil validation saja")
+        if frame["MAE"].isna().any() or not pd.to_numeric(frame["MAE"], errors="coerce").map(
+                lambda value: pd.notna(value) and abs(value) != float("inf")).all():
+            raise ValueError(f"{label}.MAE harus numerik dan terhingga")
+
+    threshold = float(cfg.ml["leakage_alarm"]["h1_skill_vs_naive_gt"])
+    horizon = int(cfg.ml["horizon"])
+    candidates = model_metrics.loc[model_metrics["h"].isin((1, horizon))]
+    baselines = naive_metrics.loc[naive_metrics["model"].eq("naive")
+                                  & naive_metrics["h"].isin((1, horizon))]
+    if candidates.empty or baselines.empty:
+        raise ValueError("Hasil validation memerlukan MAE H1/H7 kandidat dan baseline naive")
+
+    reports = []
+    for (series_id, model), rows in candidates.groupby(["series_id", "model"], sort=True):
+        by_h = rows.set_index("h")["MAE"]
+        baseline = baselines.loc[baselines["series_id"].eq(series_id)].set_index("h")["MAE"]
+        if 1 not in by_h.index or horizon not in by_h.index or 1 not in baseline.index:
+            raise ValueError(f"Metrik H1/H{horizon} tidak lengkap untuk {series_id}/{model}")
+        model_h1, model_h7 = float(by_h.loc[1]), float(by_h.loc[horizon])
+        naive_h1 = float(baseline.loc[1])
+        if naive_h1 <= 0:
+            raise ValueError(f"MAE naive H1 harus positif untuk {series_id}")
+        skill_h1 = 1.0 - model_h1 / naive_h1
+        alarms = []
+        if skill_h1 > threshold:
+            alarms.append("h1_skill_vs_naive_above_threshold")
+        if model_h7 <= model_h1:
+            alarms.append("mae_does_not_increase_h1_to_h7")
+        reports.append({
+            "series_id": str(series_id), "model": str(model),
+            "mae_h1": model_h1, "mae_h7": model_h7, "naive_mae_h1": naive_h1,
+            "skill_h1_vs_naive": skill_h1,
+            "h1_skill_threshold": threshold,
+            "alarms": alarms, "status": "investigation_required" if alarms else "clear",
+        })
+
+    return {
+        "split": "validation", "alarm_is_heuristic_not_proof": True,
+        "qualitative_checks": "not_scored_without_approved_thresholds",
+        "status": "investigation_required" if any(row["alarms"] for row in reports) else "clear",
+        "results": reports,
+    }

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from src.config import load_config
-from src.evaluate import rolling_origin_eval
+from src.evaluate import check_suspicious_validation_results, rolling_origin_eval
 from src.feature_engineering import FEATURE_NAMES
 from src.schemas import ForecastSpec
 
@@ -82,3 +82,56 @@ def test_imputed_target_can_be_retained_for_sensitivity():
     assert len(result) == cfg.ml["horizon"]
     assert result.loc[result["h"] == 2, "target_status"].item() == "imputed_ffill"
     assert result.attrs["pairs_excluded"] == 0
+
+
+def test_suspicious_validation_alarm_uses_strict_configured_skill_and_horizon_rules():
+    cfg = load_config()
+    model = pd.DataFrame([
+        {"series_id": "rice", "model": "LR", "split": "validation", "h": 1, "MAE": 75.0},
+        {"series_id": "rice", "model": "LR", "split": "validation", "h": 7, "MAE": 120.0},
+    ])
+    naive = pd.DataFrame([
+        {"series_id": "rice", "model": "naive", "split": "validation", "h": 1, "MAE": 100.0},
+        {"series_id": "rice", "model": "naive", "split": "validation", "h": 7, "MAE": 180.0},
+    ])
+
+    report = check_suspicious_validation_results(model, naive, cfg)
+
+    assert report["status"] == "clear"  # exactly 25% is not greater than the configured threshold
+    assert report["results"][0]["skill_h1_vs_naive"] == 0.25
+    assert report["results"][0]["alarms"] == []
+
+
+def test_suspicious_validation_alarm_flags_high_h1_skill_and_nonincreasing_error():
+    cfg = load_config()
+    model = pd.DataFrame([
+        {"series_id": "rice", "model": "LR", "split": "validation", "h": 1, "MAE": 70.0},
+        {"series_id": "rice", "model": "LR", "split": "validation", "h": 7, "MAE": 65.0},
+    ])
+    naive = pd.DataFrame([
+        {"series_id": "rice", "model": "naive", "split": "validation", "h": 1, "MAE": 100.0},
+        {"series_id": "rice", "model": "naive", "split": "validation", "h": 7, "MAE": 180.0},
+    ])
+
+    report = check_suspicious_validation_results(model, naive, cfg)
+
+    assert report["status"] == "investigation_required"
+    assert report["results"][0]["alarms"] == [
+        "h1_skill_vs_naive_above_threshold", "mae_does_not_increase_h1_to_h7"
+    ]
+    assert report["alarm_is_heuristic_not_proof"] is True
+
+
+def test_suspicious_validation_alarm_refuses_test_split_metrics():
+    cfg = load_config()
+    model = pd.DataFrame([
+        {"series_id": "rice", "model": "LR", "split": "test", "h": 1, "MAE": 70.0},
+        {"series_id": "rice", "model": "LR", "split": "test", "h": 7, "MAE": 65.0},
+    ])
+    naive = pd.DataFrame([
+        {"series_id": "rice", "model": "naive", "split": "test", "h": 1, "MAE": 100.0},
+        {"series_id": "rice", "model": "naive", "split": "test", "h": 7, "MAE": 180.0},
+    ])
+
+    with pytest.raises(ValueError, match="validation saja"):
+        check_suspicious_validation_results(model, naive, cfg)
