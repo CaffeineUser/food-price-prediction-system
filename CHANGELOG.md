@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-17
+- **T5.11 penegakan Gerbang 4 (ml-spec §10 K7/K10):** tambahkan pemeriksaan sebelum `final` untuk seluruh laporan seri. Lock hilang dan `config_hash` berubah menghasilkan error Gerbang 4 yang berbeda, keduanya exit 3. Evaluasi metrik final masih menunggu T6.1 dan tidak dijalankan. Verifikasi: 7 tes fokus lulus termasuk T11 dan T16; tidak ada data uji dibaca.
+
+### 2026-12-17
 - **T5.10 penguncian seleksi (ml-spec §9.3, §10 K7/K10):** tambahkan `train lock`, metadata versi data dan commit, pemeriksaan hash konfigurasi untuk kunci, serta batas tinjauan eksplisit `train all --confirm-lock`. Tiga laporan seleksi lokal dikunci untuk hash config `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`; data-spec `0.2`. Worktree kotor dicatat sebagai peringatan OA-08. Verifikasi: 7 tes unit fokus lulus; tidak membuka data uji.
 
 ### 2026-12-17

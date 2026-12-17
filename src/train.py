@@ -23,7 +23,14 @@ import pandas as pd
 
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
-from src.errors import DataValidationError, GateFailedError, LeakageTestFailedError, OfflineError
+from src.errors import (
+    DataValidationError,
+    GateFailedError,
+    LeakageTestFailedError,
+    LockViolationError,
+    OfflineError,
+    SelectionNotLockedError,
+)
 from src.evaluate import check_suspicious_validation_results, compute_metrics, rolling_origin_eval
 from src.estimators import NaiveEstimator, SeasonalNaive7Estimator, make_estimator
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
@@ -2369,11 +2376,41 @@ def stage_model_selection(context: RunContext) -> dict[str, Any]:
 def validate_selection_lock(report: dict[str, Any], current_config_hash: str) -> None:
     """Reject an absent or stale selection lock before any post-selection stage."""
     if report.get("locked") is not True:
-        raise GateFailedError("Seleksi model belum dikunci.", code="E-GATE",
-                              log_detail="model selection report is not locked")
+        raise SelectionNotLockedError("Seleksi model belum dikunci.",
+                                      log_detail="model selection report is not locked")
     if report.get("config_hash") != current_config_hash:
-        raise GateFailedError("Kunci seleksi kedaluwarsa karena konfigurasi berubah.", code="E-GATE",
-                              log_detail="locked selection config_hash mismatch")
+        raise LockViolationError("Kunci seleksi kedaluwarsa karena konfigurasi berubah.",
+                                 log_detail="locked selection config_hash mismatch")
+
+
+def require_final_gate(context: RunContext) -> dict[str, dict[str, Any]]:
+    """Validate all per-series locks before the final-evaluation stage may run."""
+    series_ids = sorted(path.name[len("split_plan_"):-len(".json")]
+                        for path in context.processed_dir.glob("split_plan_*.json"))
+    if not series_ids:
+        raise SelectionNotLockedError("Evaluasi final ditolak: SplitPlan tidak ditemukan.",
+                                      log_detail="no split plans available for final evaluation")
+    reports: dict[str, dict[str, Any]] = {}
+    for series_id in series_ids:
+        report_path = context.project_root / "reports" / f"model_selection_{series_id}.json"
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise SelectionNotLockedError("Evaluasi final ditolak: laporan seleksi terkunci tidak tersedia.",
+                                          log_detail=f"{report_path.name}: {exc}") from exc
+        if report.get("series_id") != series_id:
+            raise LockViolationError("Identitas seri pada kunci seleksi berubah.",
+                                     log_detail=report_path.name)
+        validate_selection_lock(report, context.config.hash())
+        reports[series_id] = report
+    return reports
+
+
+def stage_final(context: RunContext) -> None:
+    """Enforce Gate 4; final metrics are implemented in T6.1."""
+    require_final_gate(context)
+    raise GateFailedError("Evaluasi final belum tersedia; implementasinya dijadwalkan pada T6.1.",
+                          code="E-GATE", log_detail="final evaluation stage is not implemented")
 
 
 def _git_lock_metadata(project_root: Path) -> tuple[str | None, bool | None]:
@@ -2641,6 +2678,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
     commands.add_parser("select-models", help="apply K1-K6 to B* candidates and write unlocked selection reports")
     commands.add_parser("lock", help="lock current per-series selections before final evaluation")
+    commands.add_parser("final", help="check Gate 4 before final evaluation")
     all_parser = commands.add_parser("all", help="run offline stages through the Gate 4 lock boundary")
     all_parser.add_argument("--confirm-lock", action="store_true",
                             help="explicitly approve locking selections at the Gate 4 boundary")
@@ -2680,6 +2718,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "lock":
             stage_lock(context)
+            return 0
+        if args.command == "final":
+            stage_final(context)
             return 0
         if args.command == "all":
             stage_all(context, confirm_lock=args.confirm_lock)

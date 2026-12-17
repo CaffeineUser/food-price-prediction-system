@@ -782,13 +782,14 @@ JALUR PARALEL:
 - **Hasil T5.10 (2026-12-17):** tambahkan `train lock` yang memvalidasi laporan lengkap per seri, mencocokkan hash konfigurasi aktif, lalu memperbarui laporan secara atomik dengan `locked`, versi data, hash commit, dan status kebersihan worktree. `validate_selection_lock` menolak laporan belum terkunci atau hash yang berubah. `train all` menjalankan tahapan sampai seleksi dan berhenti di batas Gerbang 4; pemanggilan ulang dengan `--confirm-lock` hanya mengunci laporan yang ditinjau. Tiga laporan T5.9 lokal berhasil dikunci dengan hash konfigurasi `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, data-spec `0.2`, commit `246dcda0f7533db889740ad910a8da390d4b89a1`; worktree ditandai kotor (peringatan OA-08). Verifikasi: 7 tes unit fokus lulus, `py_compile` dan bantuan CLI berhasil. Tidak membuka data uji.
 
 ### T5.11 — Tes penegakan Gerbang 4 dan reproduksibilitas
-- [ ] **T5.11** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T5.10 | **Paralel:** Tidak
+- [x] **T5.11** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T5.10 | **Paralel:** Tidak
 - **Tujuan:** Membuktikan `final` tidak dapat dijalankan prematur (K7, K10).
 - **Langkah:** Coba menjalankan `final` **sebelum** `lock` dan setelah mengubah satu ambang → harus ditolak (exit 3); jalankan ulang T11 (seed sama → hasil identik) dan T16 pada kode saat ini.
 - **Target:** `tests/integration/test_train_gates.py`
 - **Output:** Tes lulus.
 - **DoD:**
-  - [ ] `final` menolak tanpa kunci dan saat `config_hash` berubah
+  - [x] `final` menolak tanpa kunci dan saat `config_hash` berubah
+- **Hasil T5.11 (2026-12-17):** tambahkan gerbang `final` yang memeriksa semua seri dan memetakan kunci hilang ke `E-SELECTION-NOT-LOCKED` serta hash berubah ke `E-LOCK-VIOLATION` (keduanya exit 3). Tes integrasi mencakup CLI pada kedua kondisi; tahap metrik final tetap ditunda ke T6.1. T11 dan T16 dijalankan ulang pada kode saat ini. Verifikasi: 7 tes fokus lulus, termasuk dua tes integrasi Gerbang 4, tiga tes lock T5.10, T11, dan T16; `py_compile`, bantuan CLI, dan `git diff --check` berhasil. Tidak ada data uji dibaca.
 
 ### T5.12 — **[GERBANG 4]** Validasi penguncian
 - [ ] **T5.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T5.11 | **Paralel:** Tidak
@@ -797,9 +798,12 @@ JALUR PARALEL:
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
 - **Output:** Persetujuan membuka uji akhir.
 - **DoD:**
-  - [ ] Semua kandidat dievaluasi pada split dan origin yang sama
-  - [ ] `tuning_<id>.csv` dan `model_selection_<id>.json` (terkunci) ada
-  - [ ] Tidak ada tuning/pemilihan memakai uji akhir
+  - [x] Semua kandidat dievaluasi pada split dan origin yang sama
+  - [x] `tuning_<id>.csv` dan `model_selection_<id>.json` (terkunci) ada
+  - [x] Tidak ada tuning/pemilihan memakai uji akhir
+  - [ ] Persetujuan pemilik proyek untuk membuka split uji dicatat di `data/DECISIONS.md`
+- **Analisis awal Gerbang 4 (2026-12-17):** audit baca-saja pada tiga seri menemukan laporan seleksi terkunci (`locked: true`, 31 kandidat/seri, config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`). Ablasi dan grid tuning RF/GB seluruhnya berlabel `validation`; masing-masing memakai 151 origin dengan rentang sama, `2026-01-30`–`2026-06-29`. CV berlabel `train_plus_validation_only`; 34 model/seri dievaluasi pada empat fold yang masing-masing memiliki 54 origin, dan fold terakhir berakhir pada `val_end=2026-07-06`. Metadata seleksi dan berkas evaluasi final juga tidak menunjukkan laporan uji akhir telah dibuat.
+- **Penghambat sebelum persetujuan:** status Gerbang 3 yang tersimpan memang `passed`, tetapi fingerprint sumbernya `f1b02ff55505015a8b6da9241b5d0910f4c57cbf1c290ac3b96f2c5d02bac4c1` berbeda dari fingerprint kode saat ini `21ed749dbf59e9c141cbeabc84c156e67212e33ec542457106344a051d81c59b` setelah perubahan T5.10/T5.11. Laporan lock mencatat HEAD `246dcda0f7533db889740ad910a8da390d4b89a1` dan worktree kotor. Sebelum membuka split uji, jalankan ulang `train all` agar Gerbang 3 dan bukti seleksi dibuat dengan kode saat ini, audit laporan baru, lalu tinjau dan kunci hasil yang disetujui. Persetujuan pemilik proyek belum diberikan; split uji tetap tertutup.
 
 ---
 
