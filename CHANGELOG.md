@@ -6,6 +6,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 
 ## [Belum dirilis]
 
+### 2026-12-18
+- **T5.12 Gerbang 4 disetujui:** audit melaporkan tiga seri, masing-masing 31 kandidat, split/origin konsisten, dan pencocokan MAE seluruh 93 kandidat dengan laporan tuning. Pemilik proyek secara eksplisit menyetujui pembukaan split uji untuk evaluasi T6.1. Fingerprint CV/seleksi lama dan rerun parsial dicatat sebagai keterbatasan keterlacakan; evaluasi metrik/prediksi uji belum dijalankan.
+
 ### 2026-12-17
 - **T5.11 penegakan Gerbang 4 (ml-spec §10 K7/K10):** tambahkan pemeriksaan sebelum `final` untuk seluruh laporan seri. Lock hilang dan `config_hash` berubah menghasilkan error Gerbang 4 yang berbeda, keduanya exit 3. Evaluasi metrik final masih menunggu T6.1 dan tidak dijalankan. Verifikasi: 7 tes fokus lulus termasuk T11 dan T16; tidak ada data uji dibaca.
 
