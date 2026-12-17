@@ -628,3 +628,9 @@ Implementasi `python -m src.train lock` memeriksa keberadaan laporan untuk selur
 `python -m src.train all` menjalankan urutan tahap sampai laporan seleksi dan berhenti sebelum Gerbang 4 untuk ditinjau. Pengembang mengonfirmasi dalam pemanggilan terpisah dengan `python -m src.train all --confirm-lock`; pemanggilan konfirmasi hanya mengunci laporan yang ada agar hasil yang ditinjau tidak dihitung ulang.
 
 Run lock berhasil untuk seri Beras, Cabai, dan Telur dengan config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, data-spec `0.2`, dan HEAD `246dcda0f7533db889740ad910a8da390d4b89a1`. Semua laporan menandai `locked: true`; status worktree kotor tercatat sebagai peringatan. Tiga tes lock dan empat tes seleksi lulus. Tidak ada target uji dibuka.
+
+### Pelaksanaan T5.11 — penegakan Gerbang 4 (2026-12-17)
+
+Tambahkan pemeriksaan `require_final_gate` sebelum tahap final. Kunci yang hilang memakai `SelectionNotLockedError` (`E-SELECTION-NOT-LOCKED`, exit 3); hash konfigurasi yang berbeda memakai `LockViolationError` (`E-LOCK-VIOLATION`, exit 3). CLI `final` saat ini hanya menegakkan gerbang dan berhenti dengan pesan bahwa evaluasi metrik belum tersedia; evaluasi final sendiri menunggu T6.1. Ini membuat jalur penolakan dapat diuji tanpa membuka data uji.
+
+Tes integrasi menjalankan perintah `final` terhadap laporan belum terkunci dan terhadap laporan terkunci yang hash-nya menjadi basi setelah ambang konfigurasi berubah. Keduanya ditolak dengan exit 3. T11 reproduksibilitas dan T16 anti-shuffle dijalankan ulang dan lulus. Total verifikasi fokus: 7 tes lulus. Nilai konfigurasi proyek tidak diubah.
