@@ -759,13 +759,15 @@ JALUR PARALEL:
 - **Catatan dependensi T5.9:** laporan CV K4a/K4b T5.7 yang sudah ada dibuat untuk kandidat B0. Karena T5.5/T5.6 kini direrun memakai B*, bukti K4 untuk kandidat B* belum tersedia. Jalankan ulang T5.7 pada kandidat hasil tuning B* sebelum T5.9; checklist T5.7 berstatus selesai untuk run B0 sebelumnya, bukan validasi ulang B*.
 
 ### T5.9 — Seleksi K1–K6 per seri
-- [ ] **T5.9** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T5.5, T5.6, T5.7, T5.8 (bila dikerjakan) | **Paralel:** Tidak
+- [x] **T5.9** | **Prioritas:** Critical | **Estimasi:** 3,0 jam | **Dependensi:** T5.5, T5.6, T5.7, T5.8 (bila dikerjakan) | **Paralel:** Tidak
 - **Tujuan:** Pilih model per seri dengan kriteria berurutan (ml-spec §9.3).
-- **Langkah:** Terapkan K1 (kelayakan teknis), K2 (kategori "lebih baik dari naive" ≥ 5%), K3 (`MAE_macro` validasi terendah), K4a/b, K5 (konsistensi RMSE/MAPE), K6 (pemutus seri ±2%: LR → RF → GB); bila tidak ada ML yang mengalahkan naive → tetap teruskan dengan `beats_naive=false` (OML-04), **ambang tidak dilonggarkan**; tulis `model_selection_<id>.json` (`locked: false`) beserta alasan tiap kriteria.
-- **Target:** `src/train.py`, `src/evaluate.py`, `reports/model_selection_<series_id>.json`
+- **Langkah:** Jalankan `python -m src.train select-models` setelah baseline, ablasi B*, tuning RF/GB, dan CV B* terbaru tersedia. Terapkan K1 (kelayakan teknis), K2 (kategori "lebih baik dari naive" ≥ 5%), K3 (`MAE_macro` validasi terendah), K4a/b, K5 (konsistensi RMSE/MAPE), K6 (pemutus seri ±2%: LR → RF → GB); bila tidak ada ML yang mengalahkan naive, tetap pilih kandidat teknis terbaik dan tulis `beats_naive=false` (OML-04). Bila K2 lulus tetapi semua kandidat gagal K4, tetap pilih menurut K3/K6 dan tandai kegagalan K4; ambang tidak dilonggarkan. Tulis `model_selection_<id>.json` (`locked: false`) beserta alasan tiap kriteria.
+- **Target:** `src/train.py`, `reports/model_selection_<series_id>.json`
 - **Output:** Keputusan seleksi per seri.
 - **DoD:**
-  - [ ] Alasan tiap kriteria tertulis; Random Forest tidak dinyatakan terbaik tanpa bukti (AC-F04.5)
+  - [x] Alasan tiap kriteria tertulis; Random Forest tidak dinyatakan terbaik tanpa bukti (AC-F04.5)
+- **Catatan implementasi:** K4 T5.7 juga harus memuat Linear Regression dengan fitur/target B* hasil T5.8; baseline LR B0 tidak mewakili kandidat final. Perubahan T5.9 menambahkan LR-B* ke grid fold CV. Laporan CV yang ada harus dibuat ulang sebelum seleksi.
+- **Hasil T5.9 (2026-12-17):** `python -m src.train select-models` membuat tiga laporan `model_selection_<series_id>.json`, masing-masing mencakup 31 kandidat (LR B* + 18 RF + 12 GB), split validasi dan CV latih+validasi, serta status `locked: false`. Hash konfigurasi `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`; Gerbang 3 lulus 21 pemeriksaan leakage/T09 untuk ketiga seri. Semua 31 kandidat per seri memiliki bukti K1–K6. Tidak ada kandidat mengalahkan naive pada K2; K4a dan K4b juga lulus 0 kandidat per seri. Sesuai keputusan fallback, laporan meneruskan kandidat teknis terbaik dengan `beats_naive=false`, tanpa melonggarkan ambang: Beras=`RandomForest_rf_18`, Cabai=`LinearRegression_Bstar`, Telur=`GradientBoosting_gb_03`. Pemilihan RF untuk Beras berdasarkan peringkat MAE/tie-break yang tercatat, bukan klaim bahwa RF unggul umum; RMSE/MAPE dan kegagalan K2/K4 ikut ditampilkan. Tes fokus: 8 lulus; `py_compile`, `train --help`, dan `git diff --check` lulus. Artefak laporan tetap lokal dan diabaikan Git.
 
 ## E5.3 — Penguncian
 

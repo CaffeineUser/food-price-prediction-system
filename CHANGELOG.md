@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-17
+- **T5.9 seleksi K1–K6 (ml-spec §9.3):** tambah `train select-models`, alasan tiap kriteria, dan expanding CV untuk Linear Regression B*. Tiga laporan lokal memuat 31 kandidat/seri dan `locked: false`. Tidak ada kandidat yang lulus K2, K4a, atau K4b; kandidat teknis terbaik diteruskan dengan `beats_naive=false` tanpa mengubah ambang. Tes fokus: 8 lulus; Gerbang 3: 21 pemeriksaan leakage/T09 lulus. Laporan tetap lokal dan diabaikan Git.
+
+### 2026-12-17
 - **T5.7 CV selaras B*:** perbarui `cv-stability` untuk memvalidasi dan memakai metadata B* pada seluruh fold expanding-window; hasil tuning RF/GB kini dievaluasi dengan subset fitur dan mode target yang benar. Run 20261215T122257796689Z menghasilkan 396 baris bagi 33 kandidat ML × 4 fold × 3 seri. Audit memastikan batas latih+validasi, 54 origin/fold, 371/378 pasangan, config hash, seed, dan ambang. K4a lulus 0 kandidat B*; K4b lulus 22/9/10 kandidat untuk Beras/Cabai/Telur; tak ada kandidat yang lolos keduanya. Verifikasi: 16 tes fokus lulus, audit laporan lulus, dan Gate 3/T09 21 pemeriksaan lulus. Tidak ada target uji atau perubahan ambang.
 
 ### 2026-12-15

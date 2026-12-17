@@ -1863,6 +1863,171 @@ def _summarize_cv_stability(results: pd.DataFrame, series_ids: set[str], horizon
     return pd.concat(summary_rows, ignore_index=True)
 
 
+def _selection_candidate_metrics(frame: pd.DataFrame, *, series_id: str, model: str,
+                                 config: str, variant: str) -> dict[str, Any]:
+    """Validate and extract one complete validation candidate from a report."""
+    rows = frame.loc[
+        frame["series_id"].astype(str).eq(series_id)
+        & frame["model"].astype(str).eq(model)
+        & frame["config"].astype(str).eq(config)
+        & frame["split"].astype(str).eq("validation")
+    ].copy()
+    expected_h = set(range(1, 8)) | {"macro", "pooled"}
+    if len(rows) != len(expected_h) or set(rows["h"].astype(str)) != {str(h) for h in expected_h}:
+        raise GateFailedError("Seleksi ditolak: metrik kandidat validasi tidak lengkap.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={model}, config={config}")
+    if "ablation_variant" in rows and rows["ablation_variant"].astype(str).ne(variant).any():
+        raise GateFailedError("Seleksi ditolak: varian kandidat tidak cocok dengan B*.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={model}, config={config}")
+    metric_rows = rows.set_index(rows["h"].astype(str))
+    metric_rows = metric_rows.loc[[str(h) for h in range(1, 8)] + ["macro", "pooled"]]
+    metrics: dict[str, Any] = {}
+    for column in ("MAE", "RMSE", "MAPE", "ME"):
+        if column not in metric_rows:
+            raise GateFailedError("Seleksi ditolak: kolom metrik kandidat hilang.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, model={model}, column={column}")
+        values = pd.to_numeric(metric_rows[column], errors="coerce")
+        if values.isna().any() or not values.map(math.isfinite).all():
+            raise GateFailedError("Seleksi ditolak: prediksi kandidat tidak lengkap atau metrik tidak finite.",
+                                  code="E-GATE", log_detail=f"series_id={series_id}, model={model}, column={column}")
+        metrics[column] = {key: float(value) for key, value in values.items()}
+    if "n" not in metric_rows or (pd.to_numeric(metric_rows["n"], errors="coerce") <= 0).any():
+        raise GateFailedError("Seleksi ditolak: kandidat tidak memiliki pasangan evaluasi valid.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={model}, config={config}")
+    metrics["n"] = {str(key): int(value) for key, value in metric_rows["n"].items()}
+    if "origins_requested" in rows and rows["origins_requested"].astype(int).nunique() != 1:
+        raise GateFailedError("Seleksi ditolak: jumlah origin kandidat berubah antarhorizon.", code="E-GATE")
+    return metrics
+
+
+def _select_candidates(candidates: list[dict[str, Any]], naive: dict[str, Any],
+                       cv_rows: pd.DataFrame, context: RunContext) -> dict[str, Any]:
+    """Apply validation selection rules per series, retaining failed criteria as evidence."""
+    cfg = context.config.ml["selection"]
+    better_skill = float(cfg["beats_naive_min_skill"])
+    worse_skill = float(cfg["worse_than_naive_max_skill"])
+    win_threshold = float(cfg["cv_min_win_rate"])
+    horizon_tolerance = float(cfg["horizon_tolerance_vs_naive"])
+    tie_band = float(cfg["tie_band_rel"])
+    tie_order = list(cfg["tie_order"])
+    naive_mae = naive["MAE"]["macro"]
+    if naive_mae <= 0:
+        raise GateFailedError("Seleksi ditolak: MAE naive harus positif.", code="E-GATE")
+
+    evidence: list[dict[str, Any]] = []
+    for candidate in candidates:
+        metrics = candidate["metrics"]
+        if any(metrics["n"].get(str(h)) != naive["n"].get(str(h)) for h in (*range(1, 8), "macro", "pooled")):
+            raise GateFailedError("Seleksi ditolak: pasangan evaluasi kandidat tidak identik dengan naive.",
+                                  code="E-GATE", log_detail=f"model={candidate['model']}")
+        skill = 1.0 - metrics["MAE"]["macro"] / naive_mae
+        category = ("better_than_naive" if skill >= better_skill else
+                    "worse_than_naive" if skill <= worse_skill else "equivalent")
+        model = candidate["model"]
+        cv = cv_rows.loc[cv_rows["model"].astype(str).eq(model)]
+        folds = sorted(pd.to_numeric(cv.get("fold", pd.Series(dtype=float)), errors="coerce").dropna().astype(int).unique())
+        if len(cv) != int(context.config.ml["cv"]["folds"]) or len(folds) != int(context.config.ml["cv"]["folds"]):
+            raise GateFailedError("Seleksi ditolak: bukti K4 CV tidak lengkap untuk kandidat B*.", code="E-GATE",
+                                  log_detail=f"model={model}, folds={folds}")
+        if (cv["target_mode"].astype(str).nunique() != 1
+                or cv["target_mode"].astype(str).iloc[0] != str(candidate["target_mode"])
+                or cv["ablation_variant"].astype(str).nunique() != 1
+                or cv["ablation_variant"].astype(str).iloc[0] != str(candidate["ablation_variant"])
+                or cv["feature_names"].astype(str).nunique() != 1
+                or json.loads(cv["feature_names"].astype(str).iloc[0]) != list(candidate["feature_names"])):
+            raise GateFailedError("Seleksi ditolak: bukti CV tidak memakai kontrak B* kandidat.", code="E-GATE",
+                                  log_detail=f"model={model}")
+        k4a_rate = float(pd.to_numeric(cv["K4a_win_rate"], errors="coerce").iloc[0])
+        k4a_pass = bool(k4a_rate >= win_threshold)
+        k4b_pass = bool(cv["K4b_pass"].astype(bool).all())
+        evidence.append({
+            "model": model, "algorithm": candidate["algorithm"], "config": candidate["config"],
+            "ablation_variant": candidate["ablation_variant"], "target_mode": candidate["target_mode"],
+            "feature_names": candidate["feature_names"], "parameters": candidate["parameters"],
+            "metrics_macro": {name: metrics[name]["macro"] for name in ("MAE", "RMSE", "MAPE", "ME")},
+            "MAE_by_horizon": {str(h): metrics["MAE"][str(h)] for h in range(1, 8)},
+            "skill_vs_naive": skill, "beats_naive": category == "better_than_naive",
+            "naive_category": category,
+            "K1": {"pass": True, "reason": "Gate 3 lulus; seluruh horizon dan agregat memiliki metrik validasi finite."},
+            "K2": {"pass": category == "better_than_naive", "category": category,
+                   "minimum_skill": better_skill, "skill": skill,
+                   "bootstrap_ci": "unavailable; no validation bootstrap report is configured for T5.9"},
+            "K3": {"MAE_macro": metrics["MAE"]["macro"]},
+            "K4a": {"pass": k4a_pass, "win_rate": k4a_rate, "minimum_win_rate": win_threshold,
+                    "folds": [int(fold) for fold in folds]},
+            "K4b": {"pass": k4b_pass, "horizon_tolerance": horizon_tolerance,
+                    "fold_results": [{"fold": int(row.fold), "pass": bool(row.K4b_pass)}
+                                     for row in cv[["fold", "K4b_pass"]].itertuples(index=False)]},
+            "K5": {"RMSE_macro": metrics["RMSE"]["macro"], "MAPE_macro": metrics["MAPE"]["macro"]},
+        })
+
+    if not evidence:
+        raise GateFailedError("Seleksi ditolak: tidak ada kandidat ML yang layak secara teknis.", code="E-GATE")
+    better = [item for item in evidence if item["K2"]["pass"]]
+    stable = [item for item in evidence if item["K4a"]["pass"] and item["K4b"]["pass"]]
+    stable_better = [item for item in better if item in stable]
+    if stable_better:
+        pool = stable_better
+        selection_basis = "K2_and_K4_pass"
+    elif better:
+        # Owner-approved edge case: preserve the K2 result when all K2 candidates fail K4.
+        pool = better
+        selection_basis = "K2_pass_but_no_candidate_passes_K4"
+    elif stable:
+        pool = stable
+        selection_basis = "no_K2_pass_best_MAE_among_K4_pass"
+    else:
+        pool = evidence
+        selection_basis = "no_K2_or_K4_pass_best_technically_eligible"
+    best_mae = min(item["K3"]["MAE_macro"] for item in pool)
+    ranked_mae = sorted(evidence, key=lambda item: (item["K3"]["MAE_macro"], item["model"]))
+    for rank, item in enumerate(ranked_mae, start=1):
+        item["K3"]["rank"] = rank
+        item["K3"]["eligible_pool"] = selection_basis
+        item["K3"]["reason"] = "MAE_macro validasi diurutkan menaik dalam pool kandidat yang memenuhi kriteria sebelumnya."
+    tied = [item for item in pool if item["K3"]["MAE_macro"] <= best_mae * (1.0 + tie_band)]
+    order = {name: index for index, name in enumerate(tie_order)}
+    chosen = min(tied, key=lambda item: (order.get(item["algorithm"], len(order)),
+                                         item["K3"]["MAE_macro"], item["model"]))
+
+    for metric in ("MAE", "RMSE", "MAPE"):
+        ranked = sorted(evidence, key=lambda item: (item["metrics_macro"][metric], item["model"]))
+        for rank, item in enumerate(ranked, start=1):
+            item.setdefault("K5_ranks", {})[metric] = rank
+    rmse_leader = min(evidence, key=lambda item: item["metrics_macro"]["RMSE"])["model"]
+    mape_leader = min(evidence, key=lambda item: item["metrics_macro"]["MAPE"])["model"]
+    k5_note = ("RMSE/MAPE teratas berbeda dari pilihan MAE; MAE tetap metrik utama sesuai spesifikasi."
+               if rmse_leader != chosen["model"] or mape_leader != chosen["model"]
+               else "Peringkat RMSE dan MAPE tidak bertentangan dengan pilihan MAE.")
+    for item in evidence:
+        item["K5"]["reason"] = k5_note
+        item["K6"] = {"in_tie_band": item in tied, "selected": item is chosen,
+                      "tie_band_rel": tie_band, "tied_candidates": [entry["model"] for entry in tied],
+                      "tie_order": tie_order,
+                      "reason": ("Masuk band 2%; urutan kompleksitas konfigurasi dipakai untuk memutuskan seri."
+                                 if item in tied else "Di luar band 2% terhadap MAE terbaik; tidak dipilih K6.")}
+    no_better = not better
+    if selection_basis == "K2_pass_but_no_candidate_passes_K4":
+        selection_reason = "K2 lulus untuk kandidat, tetapi tidak ada yang lulus K4; fallback pemilik proyek memilih menurut K3/K6 dan melaporkan K4 gagal."
+    elif no_better:
+        selection_reason = "Tidak ada kandidat ML mengalahkan naive; kandidat teknis terbaik tetap diteruskan dengan beats_naive=false."
+    else:
+        selection_reason = "Dipilih dari kandidat yang lulus K2 dan K4 menurut K3/K6."
+    return {
+        "selected_model": chosen["model"], "algorithm": chosen["algorithm"],
+        "config": chosen["config"], "ablation_variant": chosen["ablation_variant"],
+        "target_mode": chosen["target_mode"], "feature_names": chosen["feature_names"],
+        "parameters": chosen["parameters"], "beats_naive": chosen["K2"]["pass"],
+        "selection_basis": selection_basis, "selection_reason": selection_reason,
+        "K4_pass": bool(chosen["K4a"]["pass"] and chosen["K4b"]["pass"]),
+        "K5_summary": {"RMSE_leader": rmse_leader, "MAPE_leader": mape_leader,
+                       "selected_model": chosen["model"], "note": k5_note},
+        "no_ML_beats_naive": no_better,
+        "warning": "Tidak ada model ML yang terbukti lebih baik dari naive; beats_naive=false." if no_better else None,
+        "candidates": evidence,
+    }
+
+
 def _cv_tuned_candidates(tuning: pd.DataFrame, *, series_id: str, algorithm: str,
                          model_config: dict[str, Any], bstar: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate a complete tuning grid and carry its B* contract into CV folds."""
@@ -1976,6 +2141,13 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
                  "params": dict(context.config.ml["models"]["gradient_boosting"]["initial"]),
                  "feature_names": tuple(FEATURE_NAMES), "target_mode": "level", "ablation_variant": "B0"},
             ]
+            lr_bstar = bstar_decisions[series_id]["LinearRegression"]
+            candidates.append({
+                "name": "LinearRegression_Bstar", "algorithm": "LinearRegression", "params": {},
+                "feature_names": tuple(lr_bstar["feature_names"]),
+                "target_mode": str(lr_bstar["target_mode"]),
+                "ablation_variant": str(lr_bstar["variant"]),
+            })
             for algorithm, model_key, prefix in (("RandomForest", "random_forest", "tuning_rf_"),
                                                   ("GradientBoosting", "gradient_boosting", "tuning_gb_")):
                 tuning_path = context.project_root / "reports" / f"{prefix}{series_id}.csv"
@@ -2060,6 +2232,139 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
     }
     _write_json_atomic(summary, context.project_root / "reports" / "cv_stability_summary.json")
     return summary
+
+def stage_model_selection(context: RunContext) -> dict[str, Any]:
+    """Apply K1-K6 to current B* candidates using validation and expanding-CV evidence."""
+    gate_status = require_select_prerequisites(context)
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
+    if not series_ids:
+        raise GateFailedError("Seleksi model ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
+    _require_clear_validation_alarm(context, gate_status, series_ids)
+    bstar = _require_ablation_decisions(context, gate_status, series_ids)
+    reports_dir = context.project_root / "reports"
+    try:
+        cv_summary = json.loads((reports_dir / "cv_stability_summary.json").read_text(encoding="utf-8"))
+        cv_frame = pd.read_csv(reports_dir / "cv_stability.csv")
+        baseline = pd.read_csv(reports_dir / "baseline_validation.csv")
+    except (OSError, UnicodeError, json.JSONDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise GateFailedError("Seleksi model ditolak: laporan baseline/CV belum tersedia.", code="E-GATE",
+                              log_detail=str(exc)) from exc
+    expected_cv = {"config_hash": context.config.hash(), "split": "train_plus_validation_only",
+                   "folds": int(context.config.ml["cv"]["folds"]),
+                   "gate3_source_fingerprint": gate_status.get("source_fingerprint")}
+    if any(cv_summary.get(key) != value for key, value in expected_cv.items()) \
+            or set(cv_summary.get("series", {})) != series_ids:
+        raise GateFailedError("Seleksi model ditolak: ringkasan CV basi atau tidak cocok dengan konfigurasi aktif.",
+                              code="E-GATE", log_detail="cv_stability_summary metadata mismatch")
+    if set(baseline["split"].astype(str)) != {"validation"} \
+            or set(baseline["series_id"].astype(str)) != series_ids:
+        raise GateFailedError("Seleksi model ditolak: baseline tidak lengkap atau bukan validasi.", code="E-GATE")
+
+    all_summaries: dict[str, Any] = {}
+    for series_id in sorted(series_ids):
+        naive_metrics = _selection_candidate_metrics(
+            baseline, series_id=series_id, model="naive", config="default", variant="naive")
+        candidates: list[dict[str, Any]] = []
+        ablation_path = reports_dir / f"tuning_{series_id}.csv"
+        try:
+            ablation = pd.read_csv(ablation_path)
+        except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            raise GateFailedError("Seleksi model ditolak: laporan T5.8 tidak tersedia.", code="E-GATE",
+                                  log_detail=f"{ablation_path.name}: {exc}") from exc
+        lr_choice = bstar[series_id]["LinearRegression"]
+        lr_variant = str(lr_choice["variant"])
+        lr_rows = ablation.loc[
+            ablation["model"].astype(str).eq("LinearRegression")
+            & ablation["variant"].astype(str).eq(lr_variant)
+            & ablation["selected"].astype(str).str.casefold().eq("true")
+        ].copy()
+        if set(lr_rows["config_hash"].astype(str)) != {context.config.hash()}:
+            raise GateFailedError("Seleksi model ditolak: laporan Linear Regression B* basi.", code="E-GATE")
+        lr_rows["config"] = lr_variant
+        lr_rows["ablation_variant"] = lr_variant
+        lr_metrics = _selection_candidate_metrics(lr_rows, series_id=series_id,
+                                                 model="LinearRegression", config=lr_variant,
+                                                 variant=lr_variant)
+        candidates.append({
+            "model": "LinearRegression_Bstar", "algorithm": "LinearRegression", "config": lr_variant,
+            "ablation_variant": lr_variant, "target_mode": lr_choice["target_mode"],
+            "feature_names": list(lr_choice["feature_names"]), "parameters": {}, "metrics": lr_metrics,
+        })
+
+        for algorithm, prefix, model_key in (
+            ("RandomForest", "tuning_rf_", "random_forest"),
+            ("GradientBoosting", "tuning_gb_", "gradient_boosting"),
+        ):
+            tuning_path = reports_dir / f"{prefix}{series_id}.csv"
+            try:
+                tuning = pd.read_csv(tuning_path)
+            except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+                raise GateFailedError("Seleksi model ditolak: laporan tuning T5.5/T5.6 tidak tersedia.",
+                                      code="E-GATE", log_detail=f"{tuning_path.name}: {exc}") from exc
+            if (set(tuning["config_hash"].astype(str)) != {context.config.hash()}
+                    or set(tuning["split"].astype(str)) != {"validation"}
+                    or set(tuning["series_id"].astype(str)) != {series_id}):
+                raise GateFailedError("Seleksi model ditolak: laporan tuning basi atau bukan validasi.", code="E-GATE",
+                                      log_detail=tuning_path.name)
+            chosen_bstar = bstar[series_id][algorithm]
+            tuning = tuning.loc[tuning["ablation_variant"].astype(str).eq(chosen_bstar["variant"])]
+            configs = sorted(tuning["config"].astype(str).unique())
+            if not configs:
+                raise GateFailedError("Seleksi model ditolak: tidak ada kandidat tuning pada varian B*.",
+                                      code="E-GATE", log_detail=tuning_path.name)
+            for config_name in configs:
+                config_rows = tuning.loc[tuning["config"].astype(str).eq(config_name)]
+                mode_values = config_rows["target_mode"].astype(str).unique()
+                feature_values = config_rows["feature_names"].astype(str).unique()
+                if (len(mode_values) != 1 or mode_values[0] != str(chosen_bstar["target_mode"])
+                        or len(feature_values) != 1
+                        or json.loads(feature_values[0]) != list(chosen_bstar["feature_names"])):
+                    raise GateFailedError("Seleksi model ditolak: kandidat tuning tidak memakai B* terpilih.",
+                                          code="E-GATE", log_detail=f"{tuning_path.name}, {config_name}")
+                metrics = _selection_candidate_metrics(tuning, series_id=series_id, model=algorithm,
+                                                      config=config_name,
+                                                      variant=str(chosen_bstar["variant"]))
+                params = {}
+                for key in context.config.ml["models"][model_key]["grid"]:
+                    value = config_rows[key].iloc[0]
+                    params[key] = None if pd.isna(value) else value.item() if hasattr(value, "item") else value
+                candidates.append({
+                    "model": f"{algorithm}_{config_name}", "algorithm": algorithm, "config": config_name,
+                    "ablation_variant": str(chosen_bstar["variant"]),
+                    "target_mode": str(chosen_bstar["target_mode"]),
+                    "feature_names": list(chosen_bstar["feature_names"]), "parameters": params,
+                    "metrics": metrics,
+                })
+
+        series_cv = cv_frame.loc[cv_frame["series_id"].astype(str).eq(series_id)].copy()
+        expected_models = {candidate["model"] for candidate in candidates}
+        if not expected_models.issubset(set(series_cv["model"].astype(str))):
+            missing = sorted(expected_models - set(series_cv["model"].astype(str)))
+            raise GateFailedError("Seleksi model ditolak: laporan CV belum mencakup seluruh kandidat B*.",
+                                  code="E-GATE", log_detail=f"series_id={series_id}, missing={missing}")
+        selected = _select_candidates(candidates, naive_metrics, series_cv, context)
+        report = {
+            "schema_version": 1, "series_id": series_id, "locked": False,
+            "config_hash": context.config.hash(), "seed": context.seed,
+            "gate3_source_fingerprint": gate_status["source_fingerprint"],
+            "split": {"type": "validation", "train_end": str(context.config.ml["split"]["train_end"]),
+                      "val_end": str(context.config.ml["split"]["val_end"]),
+                      "cv_scope": "train_plus_validation_only"},
+            "thresholds": {key: float(context.config.ml["selection"][key]) for key in (
+                "beats_naive_min_skill", "worse_than_naive_max_skill", "cv_min_win_rate",
+                "horizon_tolerance_vs_naive", "tie_band_rel")},
+            "selection": selected,
+        }
+        _write_json_atomic(report, reports_dir / f"model_selection_{series_id}.json")
+        all_summaries[series_id] = {
+            "selected_model": selected["selected_model"], "beats_naive": selected["beats_naive"],
+            "K4_pass": selected["K4_pass"], "candidate_count": len(candidates),
+            "report": f"model_selection_{series_id}.json",
+        }
+    context.logger.info("model_selection_complete series=%d reports=%s", len(all_summaries), all_summaries)
+    return all_summaries
+
 
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
@@ -2241,6 +2546,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("tune-rf", help="tune all configured Random Forest combinations on validation")
     commands.add_parser("tune-gb", help="tune all configured Gradient Boosting combinations on validation")
     commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
+    commands.add_parser("select-models", help="apply K1-K6 to B* candidates and write unlocked selection reports")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -2271,6 +2577,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "cv-stability":
             stage_cv_stability(context)
+            return 0
+        if args.command == "select-models":
+            stage_model_selection(context)
             return 0
         return 0
     except OfflineError as exc:

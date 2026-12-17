@@ -22,6 +22,7 @@ reports/tuning_*.csv
 reports/ablation_summary.json
 reports/cv_stability.csv
 reports/cv_stability_summary.json
+reports/model_selection_*.json
 __pycache__/
 *.py[cod]
 *$py.class

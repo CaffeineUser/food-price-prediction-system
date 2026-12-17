@@ -598,3 +598,25 @@ Hasil pada 30 kandidat tuning B* per seri: K4a lulus 0 kandidat pada semua seri.
 
 Dampak: laporan K4 terdahulu yang berbasis B0 digantikan sebagai bukti stabilitas kandidat tuning. Laporan CV terbaru tetap lokal dan diabaikan Git. Keputusan KK-05 dan ambang OML-07 tidak berubah.
 ```
+
+---
+
+### Pelaksanaan T5.9 — fallback seleksi saat K4 gagal (2026-12-17)
+
+```text
+[2026-12-17] Keputusan pemilik proyek melalui instruksi sesi T5.9: bila kandidat B* mengalahkan naive pada K2 tetapi tidak lulus K4a/b, tetap pilih kandidat menggunakan K3 lalu K6 dan tandai status K4 gagal pada laporan. Jika tidak ada kandidat ML yang mengalahkan naive, pilih kandidat yang layak secara teknis menurut K3/K6 serta tulis `beats_naive: false` dan peringatannya. Ambang tidak dilonggarkan.
+
+Keputusan ini melengkapi kasus tepi yang belum dirinci pada `ml-specification.md` §9.3–§9.4; aturan dan ambang K1–K6 yang sudah ditetapkan tidak diganti.
+
+Pemeriksaan cakupan T5.7 menemukan laporan CV B* tidak memuat Linear Regression dengan subset fitur/target mode hasil ablasi (hanya LR B0). Karena itu CV expanding-window menambahkan kandidat `LinearRegression_Bstar` memakai fold, data latih, evaluator rekursif, dan baseline naive yang sama. Laporan CV harus dijalankan ulang sebelum T5.9.
+```
+
+### Hasil T5.9 — seleksi K1–K6 (2026-12-17)
+
+```text
+Run `20261217T082709636361Z` menghasilkan tiga `model_selection_<series_id>.json` setelah Gerbang 3 lulus 21 pemeriksaan leakage/T09. Seluruh laporan memakai validasi dan CV latih+validasi, 31 kandidat per seri (1 LR B* + 18 RF + 12 GB), config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, dan `locked: false`. Tidak ada target uji.
+
+Hasil apa adanya: K2 lulus 0 kandidat; K4a lulus 0 dan K4b lulus 0 untuk tiap seri. Sesuai fallback yang disetujui pada entri di atas, K3/K6 meneruskan kandidat teknis terbaik dengan `beats_naive: false`: Beras `RandomForest_rf_18`, Cabai `LinearRegression_Bstar`, Telur `GradientBoosting_gb_03`. Pemilihan RF Beras hanya per seri menurut metrik utama dan tie-band; bukan klaim RF terbaik secara umum. Laporan menampilkan MAE, RMSE, MAPE, semua kriteria, dan kegagalan K2/K4.
+
+Verifikasi: 8 tes unit fokus lulus; Gerbang 3 lulus 21 tes leakage/T09; audit tiga JSON mengonfirmasi jumlah kandidat, metadata split/hash, alasan K1–K6, model terpilih, `beats_naive`, dan status kunci. Artefak laporan data tetap lokal dan diabaikan Git.
+```
