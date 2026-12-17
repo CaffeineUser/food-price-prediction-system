@@ -2366,6 +2366,99 @@ def stage_model_selection(context: RunContext) -> dict[str, Any]:
     return all_summaries
 
 
+def validate_selection_lock(report: dict[str, Any], current_config_hash: str) -> None:
+    """Reject an absent or stale selection lock before any post-selection stage."""
+    if report.get("locked") is not True:
+        raise GateFailedError("Seleksi model belum dikunci.", code="E-GATE",
+                              log_detail="model selection report is not locked")
+    if report.get("config_hash") != current_config_hash:
+        raise GateFailedError("Kunci seleksi kedaluwarsa karena konfigurasi berubah.", code="E-GATE",
+                              log_detail="locked selection config_hash mismatch")
+
+
+def _git_lock_metadata(project_root: Path) -> tuple[str | None, bool | None]:
+    """Return HEAD and whether the worktree is dirty; absence of Git is supported."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=project_root, check=True, capture_output=True,
+            text=True, encoding="utf-8",
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=project_root, check=True, capture_output=True,
+            text=True, encoding="utf-8",
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None, None
+    return commit or None, bool(status.strip())
+
+
+def stage_lock(context: RunContext) -> dict[str, Any]:
+    """Lock every per-series selection report for the active configuration."""
+    reports_dir = context.project_root / "reports"
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = sorted(path.name[len("split_plan_"):-len(".json")] for path in plan_paths)
+    if not series_ids:
+        raise GateFailedError("Lock ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
+
+    commit, worktree_dirty = _git_lock_metadata(context.project_root)
+    pending: list[tuple[Path, dict[str, Any]]] = []
+    for series_id in series_ids:
+        report_path = reports_dir / f"model_selection_{series_id}.json"
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise GateFailedError("Lock ditolak: laporan seleksi tidak tersedia atau tidak valid.",
+                                  code="E-GATE", log_detail=f"{report_path.name}: {exc}") from exc
+        if report.get("series_id") != series_id or not isinstance(report.get("selection"), dict):
+            raise GateFailedError("Lock ditolak: identitas atau hasil seleksi tidak valid.",
+                                  code="E-GATE", log_detail=report_path.name)
+        if report.get("config_hash") != context.config.hash():
+            raise GateFailedError("Lock ditolak: config_hash laporan tidak cocok dengan konfigurasi aktif.",
+                                  code="E-GATE", log_detail=report_path.name)
+        if report.get("locked") is True:
+            validate_selection_lock(report, context.config.hash())
+        report.update({
+            "locked": True,
+            "data_spec_version": str(context.config.data_spec["data_spec_version"]),
+            "git_commit_hash": commit,
+            "git_worktree_dirty": worktree_dirty,
+        })
+        pending.append((report_path, report))
+
+    if worktree_dirty:
+        context.logger.warning("selection lock records a dirty Git worktree; clean commit is advisory (OA-08)")
+    for report_path, report in pending:
+        _write_json_atomic(report, report_path)
+    summary = {report["series_id"]: {
+        "selected_model": report["selection"].get("selected_model"),
+        "config_hash": report["config_hash"], "locked": report["locked"],
+        "report": report_path.name,
+    } for report_path, report in pending}
+    context.logger.info("selection_lock_complete series=%d reports=%s", len(summary), summary)
+    return summary
+
+
+def stage_all(context: RunContext, *, confirm_lock: bool) -> dict[str, Any]:
+    """Run selection stages in order and stop at the explicit Gate 4 lock boundary."""
+    if confirm_lock:
+        # The first invocation has already produced reports for review. Keep the
+        # approval invocation limited to locking those exact reports.
+        return stage_lock(context)
+    stage_prepare(context)
+    stage_features(context)
+    stage_split(context)
+    stage_check(context)
+    stage_select(context)
+    stage_ablate(context)
+    stage_tune_random_forest(context)
+    stage_tune_gradient_boosting(context)
+    stage_cv_stability(context)
+    stage_model_selection(context)
+    context.logger.info("train all stopped before Gate 4; rerun with --confirm-lock to lock selections")
+    print("Seleksi siap ditinjau; lock belum dibuat. Jalankan kembali dengan --confirm-lock untuk mengunci.")
+    return {"locked": False}
+
+
 def stage_prepare(context: RunContext) -> QualityReport:
     """Run ingest → preprocessing → quality; save reports and write Layer 1 only after gate PASS."""
     logger = context.logger
@@ -2547,6 +2640,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("tune-gb", help="tune all configured Gradient Boosting combinations on validation")
     commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
     commands.add_parser("select-models", help="apply K1-K6 to B* candidates and write unlocked selection reports")
+    commands.add_parser("lock", help="lock current per-series selections before final evaluation")
+    all_parser = commands.add_parser("all", help="run offline stages through the Gate 4 lock boundary")
+    all_parser.add_argument("--confirm-lock", action="store_true",
+                            help="explicitly approve locking selections at the Gate 4 boundary")
     args = parser.parse_args(argv)
     context = None
     try:
@@ -2580,6 +2677,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "select-models":
             stage_model_selection(context)
+            return 0
+        if args.command == "lock":
+            stage_lock(context)
+            return 0
+        if args.command == "all":
+            stage_all(context, confirm_lock=args.confirm_lock)
             return 0
         return 0
     except OfflineError as exc:

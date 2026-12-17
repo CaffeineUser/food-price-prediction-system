@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-17
+- **T5.10 penguncian seleksi (ml-spec §9.3, §10 K7/K10):** tambahkan `train lock`, metadata versi data dan commit, pemeriksaan hash konfigurasi untuk kunci, serta batas tinjauan eksplisit `train all --confirm-lock`. Tiga laporan seleksi lokal dikunci untuk hash config `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`; data-spec `0.2`. Worktree kotor dicatat sebagai peringatan OA-08. Verifikasi: 7 tes unit fokus lulus; tidak membuka data uji.
+
+### 2026-12-17
 - **T5.9 seleksi K1–K6 (ml-spec §9.3):** tambah `train select-models`, alasan tiap kriteria, dan expanding CV untuk Linear Regression B*. Tiga laporan lokal memuat 31 kandidat/seri dan `locked: false`. Tidak ada kandidat yang lulus K2, K4a, atau K4b; kandidat teknis terbaik diteruskan dengan `beats_naive=false` tanpa mengubah ambang. Tes fokus: 8 lulus; Gerbang 3: 21 pemeriksaan leakage/T09 lulus. Laporan tetap lokal dan diabaikan Git.
 
 ### 2026-12-17

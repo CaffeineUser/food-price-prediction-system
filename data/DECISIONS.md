@@ -620,3 +620,11 @@ Hasil apa adanya: K2 lulus 0 kandidat; K4a lulus 0 dan K4b lulus 0 untuk tiap se
 
 Verifikasi: 8 tes unit fokus lulus; Gerbang 3 lulus 21 tes leakage/T09; audit tiga JSON mengonfirmasi jumlah kandidat, metadata split/hash, alasan K1–K6, model terpilih, `beats_naive`, dan status kunci. Artefak laporan data tetap lokal dan diabaikan Git.
 ```
+
+### Pelaksanaan T5.10 — penguncian seleksi (2026-12-17)
+
+Implementasi `python -m src.train lock` memeriksa keberadaan laporan untuk seluruh seri pada SplitPlan, identitas seri, struktur seleksi, dan kecocokan `config_hash` dengan konfigurasi efektif sebelum menulis perubahan atomik. Metadata lock mencatat `data_spec_version`, `git_commit_hash`, dan `git_worktree_dirty`. Worktree bersih mengikuti OA-08 sebagai peringatan, bukan syarat penguncian. Validasi lock bersama menolak seleksi yang belum terkunci atau `config_hash` yang berubah; ini menjadi pemeriksaan yang dapat dipakai tahap evaluasi akhir.
+
+`python -m src.train all` menjalankan urutan tahap sampai laporan seleksi dan berhenti sebelum Gerbang 4 untuk ditinjau. Pengembang mengonfirmasi dalam pemanggilan terpisah dengan `python -m src.train all --confirm-lock`; pemanggilan konfirmasi hanya mengunci laporan yang ada agar hasil yang ditinjau tidak dihitung ulang.
+
+Run lock berhasil untuk seri Beras, Cabai, dan Telur dengan config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, data-spec `0.2`, dan HEAD `246dcda0f7533db889740ad910a8da390d4b89a1`. Semua laporan menandai `locked: true`; status worktree kotor tercatat sebagai peringatan. Tiga tes lock dan empat tes seleksi lulus. Tidak ada target uji dibuka.
