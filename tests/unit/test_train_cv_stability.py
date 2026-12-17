@@ -1,8 +1,13 @@
+import json
+from itertools import product
+
 import pandas as pd
 import pytest
 
+from src.config import load_config
 from src.errors import GateFailedError
-from src.train import _summarize_cv_stability
+from src.feature_engineering import FEATURE_NAMES
+from src.train import _cv_tuned_candidates, _summarize_cv_stability
 
 
 pytestmark = pytest.mark.unit
@@ -54,3 +59,46 @@ def test_cv_stability_rejects_candidate_missing_a_fold():
     with pytest.raises(GateFailedError, match="Lipatan kandidat CV tidak lengkap"):
         _summarize_cv_stability(results, {"rice"}, horizon=2,
                                 win_threshold=0.75, horizon_tolerance=1.10)
+
+
+def test_cv_tuned_candidates_keep_selected_bstar_contract():
+    config = load_config()
+    model_config = config.ml["models"]["random_forest"]
+    features = tuple(name for name in FEATURE_NAMES if name not in {"day_of_week", "month"})
+    bstar = {"variant": "E23_no_month_day_of_week", "target_mode": "diff_lag1", "feature_names": features}
+    rows = []
+    names = tuple(model_config["grid"])
+    for index, values in enumerate(product(*(model_config["grid"][name] for name in names)), start=1):
+        row = {name: value for name, value in zip(names, values)}
+        row.update({"series_id": "rice", "model": "RandomForest", "split": "validation",
+                    "config": f"rf_{index:02d}", "h": "macro", "target_mode": "diff_lag1",
+                    "feature_names": json.dumps(features),
+                    "ablation_variant": bstar["variant"]})
+        rows.append(row)
+
+    candidates = _cv_tuned_candidates(pd.DataFrame(rows), series_id="rice", algorithm="RandomForest",
+                                     model_config=model_config, bstar=bstar)
+
+    assert len(candidates) == 18
+    assert all(candidate["target_mode"] == "diff_lag1" for candidate in candidates)
+    assert all(candidate["feature_names"] == features for candidate in candidates)
+    assert all(candidate["ablation_variant"] == "E23_no_month_day_of_week" for candidate in candidates)
+
+
+def test_cv_tuned_candidates_reject_stale_b0_tuning_report():
+    config = load_config()
+    model_config = config.ml["models"]["gradient_boosting"]
+    bstar = {"variant": "E1_diff_lag1", "target_mode": "diff_lag1", "feature_names": tuple(FEATURE_NAMES)}
+    rows = []
+    names = tuple(model_config["grid"])
+    for index, values in enumerate(product(*(model_config["grid"][name] for name in names)), start=1):
+        row = {name: value for name, value in zip(names, values)}
+        row.update({"series_id": "pepper", "model": "GradientBoosting", "split": "validation",
+                    "config": f"gb_{index:02d}", "h": "macro", "target_mode": "level",
+                    "feature_names": json.dumps(FEATURE_NAMES),
+                    "ablation_variant": "B0"})
+        rows.append(row)
+
+    with pytest.raises(GateFailedError, match=r"tidak memakai keputusan B\* T5.8"):
+        _cv_tuned_candidates(pd.DataFrame(rows), series_id="pepper", algorithm="GradientBoosting",
+                             model_config=model_config, bstar=bstar)

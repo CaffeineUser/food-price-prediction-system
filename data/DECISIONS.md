@@ -553,3 +553,48 @@ Dampak: task-breakdown T5.4 memakai ambang 25%, T5.4 dinyatakan selesai menurut 
 Alasan: ukuran empat fold dan blok 60 hari sudah ditetapkan di spesifikasi sebelum eksperimen; kondisi KK-05 yang mengizinkan K=3 hanya bila blok tidak muat tidak terjadi. Keputusan ini dicatat sebelum menjalankan evaluasi T5.7.
 Dampak: metrik stabilitas dihitung hanya pada target latih+validasi dan tidak dipakai mengubah ambang; K4a/K4b tetap mengikuti OML-07 (win rate ≥0,75 dan batas MAE per horizon 1,10× naive).
 ```
+
+---
+
+### Hasil T5.8 — OML-01 dan OML-05 (2026-12-15)
+
+```text
+[2026-12-15] Eksperimen ablasi dijalankan sesuai keputusan §3 “Fitur dan Ablasi” dan `ml-specification.md` §4.5 dengan parameter awal, validasi saja, dan ambang yang tidak berubah. B0 memakai target level serta sembilan fitur; E1 dibandingkan dulu ke B0 untuk RF/GB, lalu E2/E3 dibandingkan ke B1; gabungan E2+E3 hanya diuji saat kedua ablasi individual memenuhi ambang.
+
+Hasil keputusan B*:
+| Seri | Linear Regression | Random Forest | Gradient Boosting |
+|---|---|---|---|
+| Beras medium | E23 (level) | E23 (level) | E2 (level) |
+| Cabai merah keriting | E23 (level) | E2 (level) | E23 (diff_lag1) |
+| Telur ayam ras | E23 (level) | E23 (level) | E23 (level) |
+
+E1 diadopsi hanya untuk Cabai–Gradient Boosting (`MAE_macro(E1) ≤ 0,98 × MAE_macro(B0)`); lima varian E1 RF/GB lain ditolak. Hasil E1 per kandidat serta metrik dan alasan semua E2/E3/gabungan, termasuk yang tidak diadopsi, tersimpan pada `reports/tuning_<series_id>.csv`; ringkasan keputusan tersimpan pada `reports/ablation_summary.json`. Ketiga laporan berisi validasi saja, 151 origin (1.057 pasangan per varian), hash konfigurasi aktif, dan parameter awal terkonfigurasi. Prediksi E1 dikembalikan ke skala harga lewat evaluator rekursif bersama sebelum metrik dihitung.
+
+Dampak: OML-01 dan OML-05 memperoleh hasil empiris per seri × algoritma; B* ditetapkan untuk menjadi dasar tuning berikutnya. Tidak ada target uji yang digunakan. Semua artefak laporan tetap lokal dan diabaikan Git.
+```
+
+### Rerun T5.5/T5.6 setelah B* (2026-12-15)
+
+```text
+[2026-12-15] Keputusan pemilik proyek: ulangi tuning T5.5 dan T5.6 dengan varian B* hasil T5.8 sebelum menjalankan T5.9.
+
+Pelaksanaan: `python -m src.train tune-rf` (run `20261215T095601385845Z`) menguji seluruh 18 konfigurasi RF per seri; `python -m src.train tune-gb` (run `20261215T115152900753Z`) menguji seluruh 12 konfigurasi GB per seri. Setiap model/seri memakai target mode dan subset fitur B* dari `reports/ablation_summary.json`. Keenam laporan mencatat validation saja: 712 target latih, 151 origin dan 1.057 pasangan per kandidat, seed 42, hash config `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, tanpa target uji.
+
+Audit laporan lulus: setiap seri memiliki 18 RF × 9 baris metrik dan 12 GB × 9 baris metrik; mode target, fitur, varian B*, split, pasangan, seed, dan config hash cocok dengan keluaran ablasi. Laporan lama T5.5/T5.6 yang berbasis B0 bersifat historis; laporan rerun B* menjadi bukti tuning untuk tahapan seleksi berikutnya.
+
+Dampak: laporan CV T5.7 yang sudah ada masih mengevaluasi B0 dan tidak membuktikan K4a/K4b bagi kandidat B* hasil tuning. Jalankan ulang CV expanding-window T5.7 untuk kandidat B* sebelum T5.9. Keputusan B* dan ambang ablasi tidak berubah; seluruh artefak data tetap lokal dan diabaikan Git.
+```
+
+### Rerun T5.7 dengan kandidat B* (2026-12-16)
+
+```text
+[2026-12-16] Keputusan pelaksanaan: menyelaraskan CV T5.7 dengan urutan ablasi → kunci B* → tuning yang telah disetujui. Konfigurasi CV tidak diubah: K=4, blok evaluasi 60 hari, 54 origin/fold, ambang K4a 0,75 dan K4b 1,10 dari konfigurasi.
+
+Implementasi `cv-stability` memvalidasi laporan B* T5.8 dan grid T5.5/T5.6, lalu memakai `feature_names`, `target_mode`, dan `ablation_variant` B* pada setiap fold untuk seluruh kandidat tuning RF/GB. Baseline LR/RF/GB awal B0 tetap dicatat sebagai referensi. Untuk mode `diff_lag1`, target fold adalah `target - lag_1`; evaluator rekursif mengembalikan ramalan ke skala Rupiah sebelum metrik dihitung.
+
+Run `20261215T122257796689Z` selesai untuk tiga seri. `reports/cv_stability.csv` memuat 396 baris: 33 kandidat ML × 4 fold × 3 seri. Tiap fold mempunyai 54 origin; pasangan valid berjumlah 371 pada fold 1 dan 378 pada fold 2–4. Semua akhir evaluasi berada pada atau sebelum `val_end=2026-07-06`, sehingga blok uji tidak terlibat. Audit mengonfirmasi hash konfigurasi, B* per seri/model, seed, batas tanggal, jumlah kandidat/fold, dan ambang.
+
+Hasil pada 30 kandidat tuning B* per seri: K4a lulus 0 kandidat pada semua seri. K4b lulus untuk 22 kandidat Beras, 9 Cabai, dan 10 Telur. Tidak ada kandidat B* yang lulus K4a dan K4b sekaligus; ambang tidak dilonggarkan. Hasil harus dipakai apa adanya pada T5.9. Verifikasi: 16 tes fokus lulus; audit laporan `CV_BSTAR_AUDIT_PASS`; `python -m src.train check` lulus 21 tes leakage/T09 sebelum run.
+
+Dampak: laporan K4 terdahulu yang berbasis B0 digantikan sebagai bukti stabilitas kandidat tuning. Laporan CV terbaru tetap lokal dan diabaikan Git. Keputusan KK-05 dan ambang OML-07 tidak berubah.
+```

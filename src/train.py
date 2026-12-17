@@ -1124,6 +1124,419 @@ def _require_clear_validation_alarm(context: RunContext, gate_status: dict[str, 
     return baseline_metrics, model_metrics
 
 
+def _adopt_e1(mae_e1: float, mae_b0: float, threshold: float) -> bool:
+    """Apply the locked E1 relative-MAE adoption rule."""
+    return mae_e1 <= threshold * mae_b0
+
+
+def _choose_feature_ablation(mae_b1: float, mae_e2: float, mae_e3: float,
+                             mae_e23: float | None, threshold: float) -> dict[str, Any]:
+    """Choose calendar-feature removals using the ordered, configured E2/E3 protocol."""
+    e2_pass = mae_e2 <= threshold * mae_b1
+    e3_pass = mae_e3 <= threshold * mae_b1
+    e23_pass = None
+    if e2_pass and e3_pass:
+        if mae_e23 is None:
+            raise GateFailedError("Varian gabungan E2+E3 wajib dievaluasi setelah keduanya lolos.", code="E-GATE")
+        e23_pass = mae_e23 <= threshold * mae_b1
+        if e23_pass:
+            selected = "E23_no_month_day_of_week"
+            reason = "E2 dan E3 lolos; varian gabungan juga memenuhi ambang terhadap B1."
+        elif mae_e2 < mae_e3:
+            selected = "E2_no_month"
+            reason = "Varian gabungan gagal; E2 memiliki MAE_macro lebih rendah daripada E3."
+        elif mae_e3 < mae_e2:
+            selected = "E3_no_day_of_week"
+            reason = "Varian gabungan gagal; E3 memiliki MAE_macro lebih rendah daripada E2."
+        else:
+            selected = "B1"
+            reason = "Varian gabungan gagal dan MAE_macro E2/E3 sama; pertahankan B1."
+    elif e2_pass:
+        selected = "E2_no_month"
+        reason = "Hanya E2 yang memenuhi ambang terhadap B1."
+    elif e3_pass:
+        selected = "E3_no_day_of_week"
+        reason = "Hanya E3 yang memenuhi ambang terhadap B1."
+    else:
+        selected = "B1"
+        reason = "E2 dan E3 melampaui batas MAE_macro terhadap B1; pertahankan B1."
+    return {"E2_pass": e2_pass, "E3_pass": e3_pass, "E23_pass": e23_pass,
+            "selected": selected, "reason": reason}
+
+
+def _evaluate_ablation_candidate(context: RunContext, *, series_id: str, algorithm: str, variant: str,
+                                 target_mode: str, feature_names: tuple[str, ...], params: dict[str, Any],
+                                 train_frame: pd.DataFrame, price: pd.Series, status: pd.Series,
+                                 validation_origins: pd.DatetimeIndex, expected_n: pd.Series,
+                                 expected_pairs: pd.DataFrame,
+                                 expected_pairs_excluded: int) -> tuple[pd.DataFrame, int]:
+    """Fit one initial-parameter ablation and evaluate exact validation pairs in price units."""
+    train_x = train_frame.loc[:, list(feature_names)]
+    price_target = train_frame["target"]
+    train_y = price_target if target_mode == "level" else price_target - train_frame["lag_1"]
+    estimator = make_estimator(algorithm, params, context.seed)
+    try:
+        estimator.fit(train_x, train_y)
+    except (TypeError, ValueError) as exc:
+        raise GateFailedError("Pelatihan varian ablasi gagal.", code="E-GATE",
+                              log_detail=f"series={series_id}, model={algorithm}, variant={variant}: {exc}") from exc
+    if algorithm == "RandomForest":
+        estimator.set_params(n_jobs=int(context.config.app["runtime"]["rf_predict_n_jobs"]))
+    spec = ForecastSpec(
+        series_id=series_id, estimator=estimator, feature_names=feature_names, target_mode=target_mode,
+        unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm=algorithm,
+        model_version=f"T5.8-{variant}", train_price_min=float(price_target.min()),
+        train_price_max=float(price_target.max()),
+    )
+    evaluation = rolling_origin_eval(
+        price, spec, validation_origins, context.config,
+        target_status=status, exclude_imputed_targets=bool(context.config.ml["eval"]["exclude_imputed_targets"]),
+    )
+    metrics = compute_metrics(evaluation, context.config)
+    observed_n = metrics.set_index("h")["n"].reindex(expected_n.index, fill_value=0).astype(int)
+    candidate_pairs = (evaluation.loc[:, ["origin", "h"]]
+                       .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+    origins_used = int(evaluation.attrs.get("origins_used", 0))
+    pairs_excluded = int(evaluation.attrs.get("pairs_excluded", 0))
+    if (not observed_n.equals(expected_n) or origins_used != len(validation_origins)
+            or int(evaluation.attrs.get("origins_excluded", 0))
+            or pairs_excluded != expected_pairs_excluded or not candidate_pairs.equals(expected_pairs)):
+        raise GateFailedError("Varian ablasi tidak memakai pasangan/origin validasi identik.", code="E-GATE",
+                              log_detail=f"series={series_id}, model={algorithm}, variant={variant}, "
+                              f"origins={origins_used}/{len(validation_origins)}, "
+                              f"pairs={len(candidate_pairs)}/{len(expected_pairs)}, "
+                              f"counts_match={observed_n.equals(expected_n)}, "
+                              f"excluded_pairs={pairs_excluded}/{expected_pairs_excluded}, "
+                              f"pairs_match={candidate_pairs.equals(expected_pairs)}")
+    return metrics, pairs_excluded
+
+
+def _ablation_metric_rows(metrics: pd.DataFrame, *, series_id: str, algorithm: str, variant: str,
+                          target_mode: str, feature_names: tuple[str, ...], params: dict[str, Any],
+                          reference_variant: str, reference_mae: float | None, threshold: float | None,
+                          passes_threshold: bool | None, selected_variant: str, decision_reason: str,
+                          config_hash: str, seed: int, n_train: int, train_end: str,
+                          origins_requested: int, origins_used: int, pairs_excluded: int,
+                          origin_start: str, origin_end: str) -> list[dict[str, Any]]:
+    mae_macro = float(metrics.loc[metrics["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+    rows = []
+    for metric in metrics.to_dict(orient="records"):
+        rows.append({
+            "series_id": series_id, "model": algorithm, "variant": variant, "split": "validation",
+            **metric, "MAE_macro": mae_macro, "target_mode": target_mode,
+            "feature_names": json.dumps(feature_names, separators=(",", ":")),
+            "parameters": json.dumps(params, sort_keys=True, separators=(",", ":")),
+            "reference_variant": reference_variant, "reference_MAE_macro": reference_mae,
+            "adoption_threshold_ratio": threshold, "passes_threshold": passes_threshold,
+            "selected_variant": selected_variant, "selected": variant == selected_variant,
+            "decision_reason": decision_reason, "config_hash": config_hash, "seed": seed,
+            "n_train": n_train, "train_end": train_end,
+            "origins_requested": origins_requested, "origins_used": origins_used,
+            "pairs_excluded": pairs_excluded, "origin_start": origin_start, "origin_end": origin_end,
+        })
+    return rows
+
+
+def _require_ablation_decisions(context: RunContext, gate_status: dict[str, Any],
+                                series_ids: set[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """Load current B* choices and verify they are backed by fresh validation reports."""
+    reports_dir = context.project_root / "reports"
+    summary_path = reports_dir / "ablation_summary.json"
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise GateFailedError("Tuning ditolak: hasil ablasi T5.8 belum tersedia atau tidak terbaca.",
+                              code="E-GATE", log_detail=str(exc)) from exc
+    expected_meta = {
+        "config_hash": context.config.hash(), "split": "validation",
+        "train_end": str(context.config.ml["split"]["train_end"]),
+        "val_end": str(context.config.ml["split"]["val_end"]),
+        "gate3_source_fingerprint": gate_status.get("source_fingerprint"),
+    }
+    if (summary.get("status") != "completed"
+            or any(summary.get(key) != value for key, value in expected_meta.items())
+            or set(summary.get("series", {})) != set(series_ids)):
+        raise GateFailedError("Tuning ditolak: keputusan ablasi tidak cocok dengan data, split, atau Gerbang 3.",
+                              code="E-GATE", log_detail="stale/mismatched T5.8 summary metadata")
+
+    try:
+        gate_timestamp = datetime.fromisoformat(str(gate_status["checked_at"])).timestamp()
+        input_paths = [context.prices_clean_path,
+                       *(context.processed_dir / f"features_{series_id}.csv" for series_id in series_ids),
+                       *(context.processed_dir / f"split_plan_{series_id}.json" for series_id in series_ids)]
+        newest_input = max(path.stat().st_mtime for path in input_paths)
+        if summary_path.stat().st_mtime < max(gate_timestamp, newest_input):
+            raise GateFailedError("Tuning ditolak: hasil ablasi lebih lama daripada input atau Gerbang 3.",
+                                  code="E-GATE", log_detail="rerun train ablate after train check/select")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, GateFailedError):
+            raise
+        raise GateFailedError("Tuning ditolak: waktu Gerbang 3/input ablasi tidak lengkap.",
+                              code="E-GATE", log_detail=str(exc)) from exc
+
+    decisions: dict[str, dict[str, dict[str, Any]]] = {}
+    for series_id in sorted(series_ids):
+        report_path = reports_dir / f"tuning_{series_id}.csv"
+        try:
+            report = pd.read_csv(report_path)
+        except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            raise GateFailedError("Tuning ditolak: laporan varian T5.8 tidak tersedia.", code="E-GATE",
+                                  log_detail=f"{report_path.name}: {exc}") from exc
+        if (report.empty or set(report["series_id"].astype(str)) != {series_id}
+                or set(report["split"].astype(str)) != {"validation"}
+                or set(report["config_hash"].astype(str)) != {context.config.hash()}):
+            raise GateFailedError("Tuning ditolak: laporan varian T5.8 bukan hasil validasi konfigurasi aktif.",
+                                  code="E-GATE", log_detail=report_path.name)
+        if report_path.stat().st_mtime < max(gate_timestamp, newest_input):
+            raise GateFailedError("Tuning ditolak: laporan varian T5.8 lebih lama daripada input atau Gerbang 3.",
+                                  code="E-GATE", log_detail=report_path.name)
+        decisions[series_id] = {}
+        for algorithm in ("LinearRegression", "RandomForest", "GradientBoosting"):
+            entry = summary["series"][series_id].get(algorithm)
+            candidates = report.loc[report["model"].astype(str).eq(algorithm)].copy()
+            if not isinstance(entry, dict) or candidates.empty:
+                raise GateFailedError("Tuning ditolak: keputusan B* per model tidak lengkap.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={algorithm}")
+            selected = candidates.loc[candidates["selected"].astype(str).str.casefold().eq("true")]
+            if (selected.empty or selected["variant"].astype(str).nunique() != 1
+                    or selected["target_mode"].astype(str).nunique() != 1
+                    or selected["feature_names"].astype(str).nunique() != 1):
+                raise GateFailedError("Tuning ditolak: baris B* terpilih tidak tunggal.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={algorithm}")
+            try:
+                feature_names = tuple(json.loads(selected["feature_names"].iloc[0]))
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise GateFailedError("Tuning ditolak: katalog fitur B* tidak valid.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={algorithm}") from exc
+            target_mode = str(selected["target_mode"].iloc[0])
+            expected_features = tuple(name for name in FEATURE_NAMES if name in feature_names)
+            if (target_mode not in {"level", "diff_lag1"} or not feature_names
+                    or feature_names != expected_features
+                    or (target_mode == "diff_lag1" and "lag_1" not in feature_names)
+                    or str(entry.get("selected_variant")) != str(selected["variant"].iloc[0])
+                    or str(entry.get("selected_target_mode")) != target_mode
+                    or tuple(entry.get("selected_feature_names", ())) != feature_names):
+                raise GateFailedError("Tuning ditolak: metadata B* tidak konsisten dengan laporan ablasi.",
+                                      code="E-GATE", log_detail=f"series_id={series_id}, model={algorithm}")
+            decisions[series_id][algorithm] = {
+                "variant": str(selected["variant"].iloc[0]), "target_mode": target_mode,
+                "feature_names": feature_names,
+            }
+    return decisions
+
+
+def stage_ablate(context: RunContext) -> dict[str, Any]:
+    """Evaluate the locked E1-E3 ablation sequence on validation only."""
+    context.logger.info("run_id=%s seed=%s stage=ablate config_hash=%s",
+                        context.run_id, context.seed, context.config.hash())
+    gate_status = require_select_prerequisites(context)
+    plan_paths = sorted(context.processed_dir.glob("split_plan_*.json"))
+    series_ids = {path.name[len("split_plan_"):-len(".json")] for path in plan_paths}
+    if not series_ids:
+        raise GateFailedError("Ablasi ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
+    _, model_metrics = _require_clear_validation_alarm(context, gate_status, series_ids)
+    plans = {series_id: _validation_split_plan(context, series_id) for series_id in sorted(series_ids)}
+    val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
+    histories = _read_validation_history(context, series_ids, val_end)
+    horizon = int(context.config.ml["horizon"])
+    min_train_rows = int(context.config.data_spec["gate"]["min_train_rows"])
+    e1_threshold = float(context.config.ml["ablation"]["E1_adopt_if_mae_leq"])
+    feature_threshold = float(context.config.ml["ablation"]["E2_E3_drop_if_mae_leq"])
+    report_rows: dict[str, list[dict[str, Any]]] = {series_id: [] for series_id in series_ids}
+    summary: dict[str, Any] = {
+        "status": "completed", "config_hash": context.config.hash(), "seed": context.seed,
+        "gate3_source_fingerprint": gate_status["source_fingerprint"],
+        "split": "validation", "train_end": context.config.ml["split"]["train_end"],
+        "val_end": context.config.ml["split"]["val_end"],
+        "thresholds": {"E1_adopt_if_mae_leq": e1_threshold,
+                       "E2_E3_drop_if_mae_leq": feature_threshold}, "series": {},
+    }
+    initial_parameters = {
+        "LinearRegression": {},
+        "RandomForest": dict(context.config.ml["models"]["random_forest"]["initial"]),
+        "GradientBoosting": dict(context.config.ml["models"]["gradient_boosting"]["initial"]),
+    }
+    full_features = tuple(FEATURE_NAMES)
+
+    for series_id in sorted(series_ids):
+        plan = plans[series_id]
+        price, status = histories[series_id]
+        validation_origins = origins(plan, "validation")
+        expected_eval = _expected_naive_evaluation(
+            price, status, validation_origins, horizon,
+            bool(context.config.ml["eval"]["exclude_imputed_targets"]),
+        )
+        expected_pairs = (expected_eval.loc[:, ["origin", "h"]]
+                          .sort_values(["origin", "h"], kind="mergesort").reset_index(drop=True))
+        expected_pairs_excluded = len(validation_origins) * horizon - len(expected_pairs)
+        expected_n = expected_eval.groupby("h").size().reindex(range(1, horizon + 1), fill_value=0).astype(int)
+        train_frame = _read_training_features(context, series_id, plan.train_end)
+        expected_train = _expected_training_rows(context, series_id)
+        if len(train_frame) != expected_train or len(train_frame) < min_train_rows:
+            raise GateFailedError("Jumlah baris latih ablasi tidak sesuai Gerbang 2 atau minimum.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, observed={len(train_frame)}, "
+                                  f"split_plan={expected_train}, minimum={min_train_rows}")
+        series_summary = {}
+        for algorithm, params in initial_parameters.items():
+            b0 = model_metrics.loc[
+                model_metrics["series_id"].astype(str).eq(series_id)
+                & model_metrics["model"].astype(str).eq(algorithm)
+            ].copy()
+            expected_h = {*(str(h) for h in range(1, horizon + 1)), "macro", "pooled"}
+            if (set(b0["split"].astype(str)) != {"validation"}
+                    or set(b0["config"].astype(str)) != {"B0"}
+                    or set(b0["config_hash"].astype(str)) != {context.config.hash()}
+                    or b0["h"].astype(str).duplicated().any()
+                    or set(b0["h"].astype(str)) != expected_h
+                    or b0["origins_used"].astype(int).ne(len(validation_origins)).any()
+                    or b0["n_train"].astype(int).ne(len(train_frame)).any()):
+                raise GateFailedError("B0 validasi tidak lengkap atau tidak sesuai konfigurasi ablasi.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={algorithm}")
+            b0_mae = float(b0.loc[b0["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+            if not math.isfinite(b0_mae) or b0_mae <= 0:
+                raise GateFailedError("MAE_macro B0 tidak layak untuk dibandingkan pada ablasi.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={algorithm}, MAE_macro={b0_mae}")
+            b0 = b0.sort_values("h", key=lambda column: column.astype(str))
+            report_rows[series_id].extend(_ablation_metric_rows(
+                b0[["h", "n", "n_mape", "mape_dropped", "MAE", "RMSE", "MAPE", "ME"]],
+                series_id=series_id, algorithm=algorithm, variant="B0", target_mode="level",
+                feature_names=full_features, params=params, reference_variant="none", reference_mae=None,
+                threshold=None, passes_threshold=None, selected_variant="", decision_reason="Konfigurasi dasar tervalidasi T5.3.",
+                config_hash=context.config.hash(), seed=context.seed, n_train=len(train_frame),
+                train_end=plan.train_end.date().isoformat(), origins_requested=len(validation_origins),
+                origins_used=len(validation_origins), pairs_excluded=int(b0["pairs_excluded"].iloc[0]),
+                origin_start=validation_origins.min().date().isoformat(),
+                origin_end=validation_origins.max().date().isoformat(),
+            ))
+
+            candidate_metrics: dict[str, pd.DataFrame] = {}
+            candidate_exclusions: dict[str, int] = {}
+            base1_variant, base1_mode, base1_features = "B0", "level", full_features
+            e1_mae = None
+            if algorithm in {"RandomForest", "GradientBoosting"}:
+                e1_metrics, e1_excluded = _evaluate_ablation_candidate(
+                    context, series_id=series_id, algorithm=algorithm, variant="E1_diff_lag1",
+                    target_mode="diff_lag1", feature_names=full_features, params=params,
+                    train_frame=train_frame, price=price, status=status,
+                    validation_origins=validation_origins, expected_n=expected_n, expected_pairs=expected_pairs,
+                    expected_pairs_excluded=expected_pairs_excluded,
+                )
+                candidate_metrics["E1_diff_lag1"] = e1_metrics
+                candidate_exclusions["E1_diff_lag1"] = e1_excluded
+                e1_mae = float(e1_metrics.loc[e1_metrics["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+                e1_pass = _adopt_e1(e1_mae, b0_mae, e1_threshold)
+                if e1_pass:
+                    base1_variant, base1_mode = "E1_diff_lag1", "diff_lag1"
+                e1_reason = ("E1 diadopsi sebagai B1 karena MAE_macro memenuhi ambang terhadap B0."
+                             if e1_pass else "E1 ditolak karena MAE_macro tidak memenuhi ambang terhadap B0.")
+
+            e2_features = tuple(name for name in base1_features if name != "month")
+            e3_features = tuple(name for name in base1_features if name != "day_of_week")
+            e2_metrics, e2_excluded = _evaluate_ablation_candidate(
+                context, series_id=series_id, algorithm=algorithm, variant="E2_no_month",
+                target_mode=base1_mode, feature_names=e2_features, params=params,
+                train_frame=train_frame, price=price, status=status,
+                validation_origins=validation_origins, expected_n=expected_n, expected_pairs=expected_pairs,
+                expected_pairs_excluded=expected_pairs_excluded,
+            )
+            e3_metrics, e3_excluded = _evaluate_ablation_candidate(
+                context, series_id=series_id, algorithm=algorithm, variant="E3_no_day_of_week",
+                target_mode=base1_mode, feature_names=e3_features, params=params,
+                train_frame=train_frame, price=price, status=status,
+                validation_origins=validation_origins, expected_n=expected_n, expected_pairs=expected_pairs,
+                expected_pairs_excluded=expected_pairs_excluded,
+            )
+            candidate_metrics.update({"E2_no_month": e2_metrics, "E3_no_day_of_week": e3_metrics})
+            candidate_exclusions.update({"E2_no_month": e2_excluded, "E3_no_day_of_week": e3_excluded})
+            b1_mae = e1_mae if base1_variant == "E1_diff_lag1" else b0_mae
+            e2_mae = float(e2_metrics.loc[e2_metrics["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+            e3_mae = float(e3_metrics.loc[e3_metrics["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+            both_pass = e2_mae <= feature_threshold * b1_mae and e3_mae <= feature_threshold * b1_mae
+            e23_metrics = None
+            e23_mae = None
+            if both_pass:
+                e23_features = tuple(name for name in base1_features if name not in {"month", "day_of_week"})
+                e23_metrics, e23_excluded = _evaluate_ablation_candidate(
+                    context, series_id=series_id, algorithm=algorithm, variant="E23_no_month_day_of_week",
+                    target_mode=base1_mode, feature_names=e23_features, params=params,
+                    train_frame=train_frame, price=price, status=status,
+                    validation_origins=validation_origins, expected_n=expected_n, expected_pairs=expected_pairs,
+                    expected_pairs_excluded=expected_pairs_excluded,
+                )
+                candidate_metrics["E23_no_month_day_of_week"] = e23_metrics
+                candidate_exclusions["E23_no_month_day_of_week"] = e23_excluded
+                e23_mae = float(e23_metrics.loc[e23_metrics["h"].astype(str).eq("macro"), "MAE"].iloc[0])
+            decision = _choose_feature_ablation(b1_mae, e2_mae, e3_mae, e23_mae, feature_threshold)
+            selected_variant = base1_variant if decision["selected"] == "B1" else decision["selected"]
+            feature_drops = {
+                "B0": set(), "E1_diff_lag1": set(), "E2_no_month": {"month"},
+                "E3_no_day_of_week": {"day_of_week"},
+                "E23_no_month_day_of_week": {"month", "day_of_week"},
+            }
+            selected_mode = base1_mode if selected_variant != "B0" else "level"
+            selected_features = tuple(name for name in full_features if name not in feature_drops[selected_variant])
+            for variant, metrics in candidate_metrics.items():
+                reference_variant = "B0" if variant == "E1_diff_lag1" else base1_variant
+                reference_mae = b0_mae if variant == "E1_diff_lag1" else b1_mae
+                threshold = e1_threshold if variant == "E1_diff_lag1" else feature_threshold
+                if variant == "E1_diff_lag1":
+                    passes = _adopt_e1(e1_mae, b0_mae, e1_threshold)
+                    reason = ("E1 diadopsi sebagai B1 karena MAE_macro memenuhi ambang terhadap B0."
+                              if passes else "E1 ditolak karena MAE_macro tidak memenuhi ambang terhadap B0.")
+                elif variant == "E2_no_month":
+                    passes = decision["E2_pass"]
+                    reason = ("Memenuhi ambang E2 dan terpilih sebagai B*." if passes and selected_variant == variant else
+                              "Memenuhi ambang E2, tetapi protokol memilih varian lain." if passes else
+                              "Ditolak: MAE_macro E2 melebihi batas terhadap B1.")
+                elif variant == "E3_no_day_of_week":
+                    passes = decision["E3_pass"]
+                    reason = ("Memenuhi ambang E3 dan terpilih sebagai B*." if passes and selected_variant == variant else
+                              "Memenuhi ambang E3, tetapi protokol memilih varian lain." if passes else
+                              "Ditolak: MAE_macro E3 melebihi batas terhadap B1.")
+                else:
+                    passes = decision["E23_pass"]
+                    reason = ("Varian gabungan memenuhi ambang dan terpilih sebagai B*." if passes else
+                              "Varian gabungan tidak memenuhi ambang; protokol memilih E2 atau E3 yang lebih baik.")
+                variant_features = tuple(name for name in full_features if name not in feature_drops[variant])
+                variant_mode = "diff_lag1" if variant == "E1_diff_lag1" else base1_mode
+                report_rows[series_id].extend(_ablation_metric_rows(
+                    metrics, series_id=series_id, algorithm=algorithm, variant=variant,
+                    target_mode=variant_mode, feature_names=variant_features, params=params,
+                    reference_variant=reference_variant, reference_mae=reference_mae, threshold=threshold,
+                    passes_threshold=passes, selected_variant=selected_variant, decision_reason=reason,
+                    config_hash=context.config.hash(), seed=context.seed, n_train=len(train_frame),
+                    train_end=plan.train_end.date().isoformat(), origins_requested=len(validation_origins),
+                    origins_used=len(validation_origins), pairs_excluded=candidate_exclusions[variant],
+                    origin_start=validation_origins.min().date().isoformat(),
+                    origin_end=validation_origins.max().date().isoformat(),
+                ))
+            for row in report_rows[series_id]:
+                if row["model"] == algorithm and row["variant"] == "B0":
+                    row["selected_variant"] = selected_variant
+                    row["selected"] = selected_variant == "B0"
+                    row["decision_reason"] = decision["reason"]
+            series_summary[algorithm] = {
+                "B0_MAE_macro": b0_mae, "E1_MAE_macro": e1_mae,
+                "B1_variant": base1_variant, "B1_target_mode": base1_mode, "B1_MAE_macro": b1_mae,
+                "E2_MAE_macro": e2_mae, "E3_MAE_macro": e3_mae, "E23_MAE_macro": e23_mae,
+                **decision, "selected_variant": selected_variant, "selected_target_mode": selected_mode,
+                "selected_feature_names": list(selected_features),
+            }
+            context.logger.info("ablation_decision run_id=%s series_id=%s model=%s B0=%.8f B1=%s "
+                                "selected=%s E2_pass=%s E3_pass=%s E23_pass=%s",
+                                context.run_id, series_id, algorithm, b0_mae, base1_variant,
+                                selected_variant, decision["E2_pass"], decision["E3_pass"], decision["E23_pass"])
+        summary["series"][series_id] = series_summary
+
+    for series_id in sorted(series_ids):
+        destination = context.project_root / "reports" / f"tuning_{series_id}.csv"
+        _write_baseline_csv_atomic(pd.DataFrame(report_rows[series_id]), destination)
+        context.logger.info("ablation_report series_id=%s rows=%d report=%s",
+                            series_id, len(report_rows[series_id]), destination)
+    _write_json_atomic(summary, context.project_root / "reports" / "ablation_summary.json")
+    return summary
+
+
 def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
     """Tune every configured RF grid point by recursive rolling-origin validation."""
     context.logger.info("run_id=%s seed=%s stage=tune_rf config_hash=%s",
@@ -1134,6 +1547,7 @@ def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
     if not series_ids:
         raise GateFailedError("Tuning RF ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
     _require_clear_validation_alarm(context, gate_status, series_ids)
+    ablation = _require_ablation_decisions(context, gate_status, series_ids)
 
     plans = {series_id: _validation_split_plan(context, series_id) for series_id in sorted(series_ids)}
     val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
@@ -1176,7 +1590,12 @@ def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
             raise GateFailedError("Jumlah baris latih RF tidak sesuai Gerbang 2 atau minimum.", code="E-GATE",
                                   log_detail=f"series_id={series_id}, observed={len(train_frame)}, "
                                   f"split_plan={expected_train_rows}, minimum={min_train_rows}")
-        train_x, train_y = train_frame.loc[:, list(FEATURE_NAMES)], train_frame["target"]
+        selected = ablation[series_id]["RandomForest"]
+        target_mode = selected["target_mode"]
+        feature_names = selected["feature_names"]
+        price_target = train_frame["target"]
+        train_x = train_frame.loc[:, list(feature_names)]
+        train_y = price_target if target_mode == "level" else price_target - train_frame["lag_1"]
         records: list[pd.DataFrame] = []
         candidate_summaries = []
 
@@ -1193,10 +1612,10 @@ def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
             eval_n_jobs = int(context.config.app["runtime"]["rf_predict_n_jobs"])
             estimator.set_params(n_jobs=eval_n_jobs)
             spec = ForecastSpec(
-                series_id=series_id, estimator=estimator, feature_names=tuple(FEATURE_NAMES), target_mode="level",
+                series_id=series_id, estimator=estimator, feature_names=feature_names, target_mode=target_mode,
                 unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm="RandomForest",
-                model_version=f"T5.5-{candidate_id}", train_price_min=float(train_y.min()),
-                train_price_max=float(train_y.max()),
+                model_version=f"T5.5-{candidate_id}-{selected['variant']}",
+                train_price_min=float(price_target.min()), train_price_max=float(price_target.max()),
             )
             eval_started = perf_counter()
             evaluation = rolling_origin_eval(price, spec, val_origins, context.config,
@@ -1222,6 +1641,9 @@ def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
             metric_rows.insert(1, "model", "RandomForest")
             metric_rows.insert(2, "config", candidate_id)
             metric_rows.insert(3, "split", "validation")
+            metric_rows["target_mode"] = target_mode
+            metric_rows["feature_names"] = json.dumps(feature_names, separators=(",", ":"))
+            metric_rows["ablation_variant"] = selected["variant"]
             for name in grid_names:
                 # Store null depth explicitly; a blank CSV cell would be ambiguous.
                 metric_rows[name] = "None" if name == "max_depth" and params[name] is None else params[name]
@@ -1251,6 +1673,8 @@ def stage_tune_random_forest(context: RunContext) -> dict[str, Any]:
         tuning_reports[series_id] = destination
         output_summary["series"][series_id] = {
             "n_train": len(train_frame), "origins": len(val_origins), "pairs_per_candidate": len(expected_pairs),
+            "target_mode": target_mode, "feature_names": list(feature_names),
+            "ablation_variant": selected["variant"],
             "candidates": candidate_summaries,
         }
         context.logger.info("rf_tuning_report series_id=%s candidates=%d rows=%d report=%s",
@@ -1272,6 +1696,7 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
     if not series_ids:
         raise GateFailedError("Tuning GB ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
     _require_clear_validation_alarm(context, gate_status, series_ids)
+    ablation = _require_ablation_decisions(context, gate_status, series_ids)
 
     plans = {series_id: _validation_split_plan(context, series_id) for series_id in sorted(series_ids)}
     val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
@@ -1313,7 +1738,12 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
             raise GateFailedError("Jumlah baris latih GB tidak sesuai Gerbang 2 atau minimum.", code="E-GATE",
                                   log_detail=f"series_id={series_id}, observed={len(train_frame)}, "
                                   f"split_plan={expected_train_rows}, minimum={min_train_rows}")
-        train_x, train_y = train_frame.loc[:, list(FEATURE_NAMES)], train_frame["target"]
+        selected = ablation[series_id]["GradientBoosting"]
+        target_mode = selected["target_mode"]
+        feature_names = selected["feature_names"]
+        price_target = train_frame["target"]
+        train_x = train_frame.loc[:, list(feature_names)]
+        train_y = price_target if target_mode == "level" else price_target - train_frame["lag_1"]
         records: list[pd.DataFrame] = []
         candidate_summaries = []
 
@@ -1328,10 +1758,10 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
                                       log_detail=f"series_id={series_id}, candidate={candidate_id}: {exc}") from exc
             fit_seconds = perf_counter() - fit_started
             spec = ForecastSpec(
-                series_id=series_id, estimator=estimator, feature_names=tuple(FEATURE_NAMES), target_mode="level",
+                series_id=series_id, estimator=estimator, feature_names=feature_names, target_mode=target_mode,
                 unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm="GradientBoosting",
-                model_version=f"T5.6-{candidate_id}", train_price_min=float(train_y.min()),
-                train_price_max=float(train_y.max()),
+                model_version=f"T5.6-{candidate_id}-{selected['variant']}",
+                train_price_min=float(price_target.min()), train_price_max=float(price_target.max()),
             )
             eval_started = perf_counter()
             evaluation = rolling_origin_eval(price, spec, val_origins, context.config,
@@ -1357,6 +1787,9 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
             metric_rows.insert(1, "model", "GradientBoosting")
             metric_rows.insert(2, "config", candidate_id)
             metric_rows.insert(3, "split", "validation")
+            metric_rows["target_mode"] = target_mode
+            metric_rows["feature_names"] = json.dumps(feature_names, separators=(",", ":"))
+            metric_rows["ablation_variant"] = selected["variant"]
             for name in grid_names:
                 metric_rows[name] = params[name]
             metric_rows["mae_macro"] = mae_macro
@@ -1384,6 +1817,8 @@ def stage_tune_gradient_boosting(context: RunContext) -> dict[str, Any]:
         _write_baseline_csv_atomic(tuning_frame, destination)
         output_summary["series"][series_id] = {
             "n_train": len(train_frame), "origins": len(val_origins), "pairs_per_candidate": len(expected_pairs),
+            "target_mode": target_mode, "feature_names": list(feature_names),
+            "ablation_variant": selected["variant"],
             "candidates": candidate_summaries,
         }
         context.logger.info("gb_tuning_report series_id=%s candidates=%d rows=%d report=%s",
@@ -1428,6 +1863,61 @@ def _summarize_cv_stability(results: pd.DataFrame, series_ids: set[str], horizon
     return pd.concat(summary_rows, ignore_index=True)
 
 
+def _cv_tuned_candidates(tuning: pd.DataFrame, *, series_id: str, algorithm: str,
+                         model_config: dict[str, Any], bstar: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate a complete tuning grid and carry its B* contract into CV folds."""
+    param_names = tuple(model_config["grid"])
+    expected_grid = int(math.prod(len(model_config["grid"][name]) for name in param_names))
+    required = {"series_id", "model", "split", "config", "h", "target_mode",
+                "feature_names", "ablation_variant", *param_names}
+    if required - set(tuning.columns):
+        raise GateFailedError("Laporan tuning CV tidak memiliki metadata kandidat B*.", code="E-GATE",
+                              log_detail=f"{series_id}/{algorithm}: missing={sorted(required - set(tuning.columns))}")
+    macro = tuning.loc[tuning["h"].astype(str).eq("macro")].copy()
+    if (len(macro) != expected_grid or macro["config"].nunique() != expected_grid
+            or set(tuning["series_id"].astype(str)) != {series_id}
+            or set(tuning["model"].astype(str)) != {algorithm}
+            or set(tuning["split"].astype(str)) != {"validation"}):
+        raise GateFailedError("Grid tuning CV tidak lengkap atau bukan laporan seri/model validasi yang diharapkan.",
+                              code="E-GATE", log_detail=f"{series_id}/{algorithm}: macro={len(macro)}, expected={expected_grid}")
+    if (tuning["target_mode"].astype(str).nunique() != 1
+            or tuning["ablation_variant"].astype(str).nunique() != 1
+            or tuning["feature_names"].astype(str).nunique() != 1):
+        raise GateFailedError("Kontrak B* pada laporan tuning berubah antar-kandidat.", code="E-GATE",
+                              log_detail=f"{series_id}/{algorithm}")
+    try:
+        target_mode = str(tuning["target_mode"].iloc[0])
+        feature_names = tuple(json.loads(str(tuning["feature_names"].iloc[0])))
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise GateFailedError("Metadata B* pada laporan tuning CV tidak dapat dibaca.", code="E-GATE",
+                              log_detail=f"{series_id}/{algorithm}: {exc}") from exc
+    variant = str(tuning["ablation_variant"].iloc[0])
+    if (target_mode != bstar["target_mode"] or feature_names != bstar["feature_names"]
+            or variant != bstar["variant"] or target_mode not in {"level", "diff_lag1"}
+            or not feature_names or tuple(name for name in FEATURE_NAMES if name in feature_names) != feature_names
+            or (target_mode == "diff_lag1" and "lag_1" not in feature_names)):
+        raise GateFailedError("Kandidat CV tuning tidak memakai keputusan B* T5.8.", code="E-GATE",
+                              log_detail=f"{series_id}/{algorithm}: variant={variant}, target_mode={target_mode}, "
+                                         f"feature_names={feature_names}")
+
+    candidates = []
+    for _, row in macro.sort_values("config", kind="mergesort").iterrows():
+        params: dict[str, Any] = {}
+        for name in param_names:
+            value = row[name]
+            if name == "max_depth" and str(value) in {"None", "nan"}:
+                value = None
+            elif name in {"max_depth", "min_samples_leaf", "n_estimators"}:
+                value = int(value)
+            else:
+                value = float(value)
+            params[name] = value
+        candidates.append({"name": f"{algorithm}_{row['config']}", "algorithm": algorithm,
+                           "params": params, "feature_names": feature_names,
+                           "target_mode": target_mode, "ablation_variant": variant})
+    return candidates
+
+
 def stage_cv_stability(context: RunContext) -> dict[str, Any]:
     """Evaluate configured candidates on expanding folds and calculate K4a/K4b."""
     gate_status = require_select_prerequisites(context)
@@ -1436,6 +1926,7 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
     if not series_ids:
         raise GateFailedError("CV stabilitas ditolak: SplitPlan tidak ditemukan.", code="E-GATE")
     _require_clear_validation_alarm(context, gate_status, series_ids)
+    bstar_decisions = _require_ablation_decisions(context, gate_status, series_ids)
 
     val_end = pd.Timestamp(context.config.ml["split"]["val_end"])
     histories = _read_validation_history(context, series_ids, val_end)
@@ -1466,19 +1957,25 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
             if expected_train != len(train_frame) or len(train_frame) < min_train_rows:
                 raise GateFailedError("Baris latih fold CV tidak memenuhi batas/minimum.", code="E-GATE",
                                       log_detail=f"series_id={series_id}, fold={fold_no}")
-            train_x, train_y = train_frame.loc[:, list(FEATURE_NAMES)], train_frame["target"]
+            price_target = train_frame["target"]
             fold_origins = pd.date_range(fold.train_end, fold.evaluation_end - pd.Timedelta(days=horizon), freq="D")
             expected_origin_count = int(cv_cfg["block_days"]) - horizon + 1
             if len(fold_origins) != expected_origin_count:
                 raise GateFailedError("Jumlah origin fold CV tidak sesuai blok dan horizon.", code="E-GATE",
                                       log_detail=f"series_id={series_id}, fold={fold_no}, origins={len(fold_origins)}")
 
-            candidates: list[tuple[str, str, dict[str, Any]]] = [("naive", "naive", {})]
-            candidates.append(("LinearRegression_B0", "LinearRegression", {}))
-            candidates.append(("RandomForest_B0", "RandomForest",
-                               dict(context.config.ml["models"]["random_forest"]["initial"])))
-            candidates.append(("GradientBoosting_B0", "GradientBoosting",
-                               dict(context.config.ml["models"]["gradient_boosting"]["initial"])))
+            candidates: list[dict[str, Any]] = [
+                {"name": "naive", "algorithm": "naive", "params": {}, "feature_names": ("lag_1",),
+                 "target_mode": "level", "ablation_variant": "naive"},
+                {"name": "LinearRegression_B0", "algorithm": "LinearRegression", "params": {},
+                 "feature_names": tuple(FEATURE_NAMES), "target_mode": "level", "ablation_variant": "B0"},
+                {"name": "RandomForest_B0", "algorithm": "RandomForest",
+                 "params": dict(context.config.ml["models"]["random_forest"]["initial"]),
+                 "feature_names": tuple(FEATURE_NAMES), "target_mode": "level", "ablation_variant": "B0"},
+                {"name": "GradientBoosting_B0", "algorithm": "GradientBoosting",
+                 "params": dict(context.config.ml["models"]["gradient_boosting"]["initial"]),
+                 "feature_names": tuple(FEATURE_NAMES), "target_mode": "level", "ablation_variant": "B0"},
+            ]
             for algorithm, model_key, prefix in (("RandomForest", "random_forest", "tuning_rf_"),
                                                   ("GradientBoosting", "gradient_boosting", "tuning_gb_")):
                 tuning_path = context.project_root / "reports" / f"{prefix}{series_id}.csv"
@@ -1487,50 +1984,40 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
                 except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
                     raise GateFailedError("CV stabilitas membutuhkan laporan tuning T5.5 dan T5.6.",
                                           code="E-GATE", log_detail=f"{tuning_path.name}: {exc}") from exc
-                if (set(tuning["split"].astype(str)) != {"validation"}
-                        or set(tuning["series_id"].astype(str)) != {series_id}
-                        or tuning["config_hash"].astype(str).nunique() != 1
+                if (tuning["config_hash"].astype(str).nunique() != 1
                         or tuning["config_hash"].astype(str).iloc[0] != context.config.hash()):
                     raise GateFailedError("Laporan tuning CV tidak cocok dengan seri/konfigurasi aktif.",
                                           code="E-GATE", log_detail=tuning_path.name)
-                param_names = tuple(context.config.ml["models"][model_key]["grid"])
-                macro = tuning.loc[tuning["h"].astype(str).eq("macro")]
-                expected_grid = int(math.prod(len(context.config.ml["models"][model_key]["grid"][k])
-                                              for k in param_names))
-                if len(macro) != expected_grid or macro["config"].nunique() != expected_grid:
-                    raise GateFailedError("Grid tuning tidak lengkap untuk CV stabilitas.", code="E-GATE",
-                                          log_detail=f"{tuning_path.name}: macro={len(macro)}, expected={expected_grid}")
-                for _, row in macro.iterrows():
-                    params: dict[str, Any] = {}
-                    for name in param_names:
-                        value = row[name]
-                        if name == "max_depth" and str(value) in {"None", "nan"}:
-                            value = None
-                        elif name in {"max_depth", "min_samples_leaf", "n_estimators"}:
-                            value = int(value)
-                        else:
-                            value = float(value)
-                        params[name] = value
-                    candidates.append((f"{algorithm}_{row['config']}", algorithm, params))
+                candidates.extend(_cv_tuned_candidates(
+                    tuning, series_id=series_id, algorithm=algorithm,
+                    model_config=context.config.ml["models"][model_key],
+                    bstar=bstar_decisions[series_id][algorithm],
+                ))
 
-            for candidate_name, algorithm, params in candidates:
+            for candidate in candidates:
+                candidate_name = candidate["name"]
+                algorithm = candidate["algorithm"]
+                params = candidate["params"]
+                features = tuple(candidate["feature_names"])
+                target_mode = candidate["target_mode"]
                 if algorithm == "naive":
-                    estimator, features = NaiveEstimator(), ("lag_1",)
+                    estimator = NaiveEstimator()
                 else:
+                    train_x = train_frame.loc[:, list(features)]
+                    train_y = price_target if target_mode == "level" else price_target - train_frame["lag_1"]
                     estimator = make_estimator(algorithm, params, context.seed)
                     try:
                         estimator.fit(train_x, train_y)
                     except (TypeError, ValueError) as exc:
                         raise GateFailedError("Pelatihan kandidat fold CV gagal.", code="E-GATE",
                                               log_detail=f"series={series_id}, fold={fold_no}, candidate={candidate_name}: {exc}") from exc
-                    features = tuple(FEATURE_NAMES)
                     if algorithm == "RandomForest":
                         estimator.set_params(n_jobs=int(context.config.app["runtime"]["rf_predict_n_jobs"]))
                 spec = ForecastSpec(
-                    series_id=series_id, estimator=estimator, feature_names=features, target_mode="level",
+                    series_id=series_id, estimator=estimator, feature_names=features, target_mode=target_mode,
                     unit=f"Rp/{context.config.data_spec['scope']['unit']}", algorithm=algorithm,
                     model_version=f"T5.7-{candidate_name}-fold-{fold_no}",
-                    train_price_min=float(train_y.min()), train_price_max=float(train_y.max()),
+                    train_price_min=float(price_target.min()), train_price_max=float(price_target.max()),
                 )
                 evaluation = rolling_origin_eval(price, spec, fold_origins, context.config,
                                                  target_status=status, exclude_imputed_targets=exclude_imputed)
@@ -1545,7 +2032,10 @@ def stage_cv_stability(context: RunContext) -> dict[str, Any]:
                     "evaluation_start": fold.evaluation_start.date().isoformat(),
                     "evaluation_end": fold.evaluation_end.date().isoformat(),
                     "n_train": len(train_frame), "origins": len(fold_origins),
-                    "pairs": len(evaluation), "MAE_macro": float(metrics.loc["macro", "MAE"]),
+                    "pairs": len(evaluation), "target_mode": target_mode,
+                    "feature_names": json.dumps(features, separators=(",", ":")),
+                    "ablation_variant": candidate["ablation_variant"],
+                    "MAE_macro": float(metrics.loc["macro", "MAE"]),
                 }
                 for h in range(1, horizon + 1):
                     row[f"MAE_h{h}"] = float(metrics.loc[h, "MAE"])
@@ -1747,6 +2237,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("split", help="verify and persist the locked chronological split")
     commands.add_parser("check", help="run the leakage suite and verify real-data T09")
     commands.add_parser("select", help="evaluate validation baselines after Gate 2 and Gate 3 checks")
+    commands.add_parser("ablate", help="evaluate configured feature and target ablations on validation")
     commands.add_parser("tune-rf", help="tune all configured Random Forest combinations on validation")
     commands.add_parser("tune-gb", help="tune all configured Gradient Boosting combinations on validation")
     commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
@@ -1768,6 +2259,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "select":
             stage_select(context)
+            return 0
+        if args.command == "ablate":
+            stage_ablate(context)
             return 0
         if args.command == "tune-rf":
             stage_tune_random_forest(context)

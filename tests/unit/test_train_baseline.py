@@ -12,6 +12,34 @@ from src.train import _close_context, _read_validation_history, create_run_conte
 pytestmark = pytest.mark.unit
 
 
+def _write_ablation_bstar_report(context, series_id, gate_fingerprint):
+    reports = context.project_root / "reports"
+    models = {
+        "LinearRegression": ("E2_no_month", "level", tuple(name for name in FEATURE_NAMES if name != "month")),
+        "RandomForest": ("E2_no_month", "level", tuple(name for name in FEATURE_NAMES if name != "month")),
+        "GradientBoosting": ("E1_diff_lag1", "diff_lag1", tuple(FEATURE_NAMES)),
+    }
+    selected_rows = []
+    summary = {
+        "status": "completed", "config_hash": context.config.hash(), "seed": context.seed,
+        "gate3_source_fingerprint": gate_fingerprint, "split": "validation",
+        "train_end": context.config.ml["split"]["train_end"],
+        "val_end": context.config.ml["split"]["val_end"], "series": {series_id: {}},
+    }
+    for model, (variant, target_mode, features) in models.items():
+        selected_rows.append({
+            "series_id": series_id, "model": model, "variant": variant, "split": "validation",
+            "target_mode": target_mode, "feature_names": json.dumps(features), "selected": True,
+            "config_hash": context.config.hash(),
+        })
+        summary["series"][series_id][model] = {
+            "selected_variant": variant, "selected_target_mode": target_mode,
+            "selected_feature_names": list(features),
+        }
+    pd.DataFrame(selected_rows).to_csv(reports / f"tuning_{series_id}.csv", index=False)
+    (reports / "ablation_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+
 def test_validation_history_does_not_parse_prices_after_validation_end(tmp_path):
     context = create_run_context(load_config(), tmp_path)
     try:
@@ -109,6 +137,12 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
 
     def fake_evaluator(price, spec, origins, cfg, *, target_status, exclude_imputed_targets):
         assert price.index.max() == val_end
+        if spec.model_version.startswith("T5.5-"):
+            assert spec.feature_names == tuple(name for name in FEATURE_NAMES if name != "month")
+            assert spec.target_mode == "level"
+        if spec.model_version.startswith("T5.6-"):
+            assert spec.feature_names == tuple(FEATURE_NAMES)
+            assert spec.target_mode == "diff_lag1"
         if spec.algorithm == "RandomForest":
             assert spec.estimator.n_jobs == cfg.app["runtime"]["rf_predict_n_jobs"]
         result_rows = []
@@ -174,13 +208,16 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         fake_metrics["clear"] = True
         stage_select(context)
         assert json.loads(alarm_path.read_text(encoding="utf-8"))["status"] == "clear"
+        _write_ablation_bstar_report(context, series_id, "stable-source-fingerprint")
 
+        rf_fit_inputs = []
         class FakeForest:
             def __init__(self, params):
                 self.params = params
                 self.n_jobs = -1
 
             def fit(self, X, y):
+                rf_fit_inputs.append((tuple(X.columns), y.copy()))
                 return self
 
             def set_params(self, **params):
@@ -211,14 +248,23 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         assert set(tuning["h"].astype(str)) == {*(str(step) for step in range(1, horizon + 1)), "macro", "pooled"}
         assert tuning.groupby("config")["n_train"].first().eq(712).all()
         assert tuning.groupby("config")["origins_used"].first().eq(len(validation_origins)).all()
+        assert set(tuning["target_mode"]) == {"level"}
+        assert set(tuning["ablation_variant"]) == {"E2_no_month"}
+        assert set(tuning["feature_names"]) == {json.dumps(tuple(name for name in FEATURE_NAMES if name != "month"),
+                                                           separators=(",", ":"))}
+        assert len(rf_fit_inputs) == 36
+        assert all(columns == tuple(name for name in FEATURE_NAMES if name != "month")
+                   for columns, _ in rf_fit_inputs)
 
         gb_factory_calls = []
+        gb_fit_inputs = []
 
         class FakeBoosting:
             def __init__(self, params):
                 self.params = params
 
             def fit(self, X, y):
+                gb_fit_inputs.append((tuple(X.columns), y.copy()))
                 return self
 
         def fake_gb_factory(name, params, seed):
@@ -246,5 +292,16 @@ def test_stage_select_is_deterministic_and_passes_only_validation_history(tmp_pa
         }
         assert gb_tuning.groupby("config")["n_train"].first().eq(712).all()
         assert gb_tuning.groupby("config")["origins_used"].first().eq(len(validation_origins)).all()
+        expected_train_features = pd.read_csv(context.processed_dir / f"features_{series_id}.csv")
+        expected_train_features = expected_train_features.loc[
+            pd.to_datetime(expected_train_features["date"]) <= train_end
+        ]
+        expected_diff = (pd.to_numeric(expected_train_features["target"])
+                         - pd.to_numeric(expected_train_features["lag_1"])).to_numpy()
+        assert set(gb_tuning["target_mode"]) == {"diff_lag1"}
+        assert set(gb_tuning["ablation_variant"]) == {"E1_diff_lag1"}
+        assert len(gb_fit_inputs) == 24
+        assert all(columns == tuple(FEATURE_NAMES) and (y.to_numpy() == expected_diff).all()
+                   for columns, y in gb_fit_inputs)
     finally:
         _close_context(context)
