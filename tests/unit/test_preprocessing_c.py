@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from src.errors import DataValidationError
-from src.preprocessing import (deduplicate_observations, flag_daily_outliers,
+from src.preprocessing import (PRICE_MISSING_TOKENS, deduplicate_observations, flag_daily_outliers,
                                invalidate_nonpositive_prices, preprocess_c, validate_unique_date_series)
 
 pytestmark = pytest.mark.unit
@@ -152,11 +152,41 @@ def test_unknown_nonnumeric_price_remains_fail_closed():
         invalidate_nonpositive_prices(frame([row(price="teks")]))
 
 
-def test_missing_numeric_price_gets_missing_status_without_becoming_invalid_removed():
-    df = frame([row(price=float("nan"))])
+def test_source_missing_price_keeps_source_provenance_and_is_not_invalid():
+    df = frame([row(price=float("nan"))]); df["harga_raw"] = [" - "]
     out, log = invalidate_nonpositive_prices(df)
-    assert pd.isna(out.loc[0, "price_idr"]) and out.loc[0, "obs_status"] == "missing"
+    assert pd.isna(out.loc[0, "price_idr"]) and out.loc[0, "obs_status"] == "source_missing"
+    assert out.loc[0, "source_file"] == df.loc[0, "source_file"]
+    assert out.loc[0, "retrieved_at"] == df.loc[0, "retrieved_at"]
     assert log["rows_marked_invalid"] == 0
+    pd.testing.assert_frame_equal(df, df.copy(deep=True))
+
+
+@pytest.mark.parametrize("token", sorted(PRICE_MISSING_TOKENS))
+def test_each_official_raw_missing_token_is_verified(token):
+    df = frame([row(price=float("nan"))]); df["harga_raw"] = [token]
+    out, _ = invalidate_nonpositive_prices(df)
+    assert out.loc[0, "obs_status"] == "source_missing"
+
+
+@pytest.mark.parametrize("raw", ["UNKNOWN", "123", "12x"])
+def test_raw_value_inconsistent_with_nan_parsed_price_is_rejected(raw):
+    df = frame([row(price=float("nan"))]); df["harga_raw"] = [raw]
+    with pytest.raises(DataValidationError):
+        invalidate_nonpositive_prices(df)
+
+
+@pytest.mark.parametrize("price", [1.0, 0.0, -1.0])
+def test_raw_missing_token_inconsistent_with_numeric_price_is_rejected(price):
+    df = frame([row(price=price)]); df["harga_raw"] = ["N/A"]
+    with pytest.raises(DataValidationError):
+        invalidate_nonpositive_prices(df)
+
+
+def test_nan_without_raw_price_column_is_rejected():
+    df = frame([row(price=float("nan"))])
+    with pytest.raises(DataValidationError):
+        invalidate_nonpositive_prices(df)
 
 
 def test_outlier_adjacent_day_flag_keeps_price_while_gap_pair_is_logged():

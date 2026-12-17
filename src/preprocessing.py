@@ -405,12 +405,27 @@ def invalidate_nonpositive_prices(df: pd.DataFrame) -> tuple[pd.DataFrame, Mappi
                    for pos in malformed.to_numpy().nonzero()[0]]
         raise _fail("Nilai price_idr nonnumerik; parser T3.3 seharusnya menghentikan pipeline. "
                     + "; ".join(details) + ".", "E-PRE-PRICE")
+    if "harga_raw" not in df.columns:
+        if df["price_idr"].isna().any():
+            raise _fail("Kolom harga_raw wajib untuk membuktikan asal price_idr NaN.", "E-PRE-PRICE")
+        raw_missing = pd.Series(False, index=df.index)
+    else:
+        raw = df["harga_raw"]
+        raw_tokens = raw.map(lambda value: "" if _is_missing(value) else str(value).strip().casefold())
+        raw_missing = raw_tokens.isin(PRICE_MISSING_TOKENS)
+        mismatch = raw_missing.ne(df["price_idr"].isna())
+        if mismatch.any():
+            details = [f"baris {pos + 1} (indeks {df.index[pos]!r}): harga_raw={raw.iloc[pos]!r}, "
+                       f"price_idr={df.iloc[pos]['price_idr']!r}"
+                       for pos in mismatch.to_numpy().nonzero()[0]]
+            raise _fail("harga_raw dan price_idr tidak konsisten atau asal missing tidak dikenal. "
+                        + "; ".join(details) + ".", "E-PRE-PRICE")
     invalid = numeric.le(0) & df["price_idr"].notna()
     out = df.copy()
     if "obs_status" not in out:
         out["obs_status"] = "observed"
     missing_price = out["price_idr"].isna()
-    out.loc[missing_price & out["obs_status"].eq("observed"), "obs_status"] = "missing"
+    out.loc[missing_price & raw_missing & out["obs_status"].eq("observed"), "obs_status"] = "source_missing"
     examples = []
     for pos in invalid.to_numpy().nonzero()[0]:
         examples.append({"row": pos + 1, "index": df.index[pos], "price_idr": df.iloc[pos]["price_idr"]})
@@ -473,6 +488,214 @@ def validate_unique_date_series(df: pd.DataFrame) -> Mapping[str, Any]:
     return {"step": "validate_unique", "rows_before": len(df), "rows_after": len(df), "rows_removed": 0,
             "rows_marked_invalid": 0, "rows_flagged_outlier": 0, "pairs_not_evaluated_gap": 0,
             "counts_by_reason": {}, "examples": [], "provenance_merged": []}
+
+
+def reindex_daily_by_series(df: pd.DataFrame, frequency: str = "D") -> pd.DataFrame:
+    """Create missing calendar rows within each series' observed date bounds; preserve all source rows."""
+    required = {"date", "series_id", "price_idr", "obs_status"}
+    if not required.issubset(df.columns):
+        raise _fail(f"Kolom reindex wajib: {sorted(required)}.", "E-PRE-GAP")
+    if df[["date", "series_id"]].isna().any().any() or df.duplicated(["date", "series_id"]).any():
+        raise _fail("Kunci (date, series_id) harus lengkap dan unik sebelum reindex.", "E-PRE-GAP")
+    try:
+        dates = pd.to_datetime(df["date"], errors="raise").dt.normalize().astype("datetime64[ns]")
+        calendars = {sid: pd.date_range(dates.loc[idx].min(), dates.loc[idx].max(), freq=frequency)
+                     for sid, idx in df.groupby("series_id", sort=False).groups.items()}
+    except (ValueError, TypeError) as exc:
+        raise _fail(f"Tanggal/frekuensi reindex tidak valid: {exc}.", "E-PRE-GAP") from None
+    source = df.copy(deep=True)
+    source["date"] = dates
+    result = []
+    for sid, calendar in calendars.items():
+        group = source.loc[source["series_id"].eq(sid)].set_index("date")
+        expanded = group.reindex(calendar)
+        synthetic = ~expanded.index.isin(group.index)
+        expanded["series_id"] = sid
+        expanded.loc[synthetic, "price_idr"] = float("nan")
+        expanded.loc[synthetic, "obs_status"] = "missing"
+        if "is_imputed" in expanded:
+            expanded.loc[synthetic, "is_imputed"] = False
+        for col in ("source_file", "retrieved_at"):
+            if col in expanded:
+                expanded.loc[synthetic, col] = None
+        if "is_imputed" in expanded:
+            expanded["is_imputed"] = expanded["is_imputed"].fillna(False).astype(bool)
+        expanded.index.name = "date"
+        result.append(expanded.reset_index())
+    out = pd.concat(result, ignore_index=True) if result else source.copy()
+    return out[df.columns.tolist() + (["gap_length"] if "gap_length" in out and "gap_length" not in df else [])]
+
+
+def diagnose_gaps(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """Diagnose calendar-missing runs and assign their original gap_length before imputation."""
+    required = {"date", "series_id", "obs_status"}
+    if not required.issubset(df.columns):
+        raise _fail(f"Kolom diagnosis gap wajib: {sorted(required)}.", "E-PRE-GAP")
+    if df.duplicated(["date", "series_id"]).any():
+        raise _fail("Kunci (date, series_id) harus unik untuk diagnosis gap.", "E-PRE-GAP")
+    out = df.copy(deep=True)
+    out["date"] = pd.to_datetime(out["date"], errors="raise").dt.normalize()
+    if "gap_length" not in out:
+        out["gap_length"] = 0
+    out["gap_length"] = 0
+    summaries = []
+    keys = [c for c in ("region_id", "source_name") if c in out]
+    for sid, idx in out.groupby("series_id", sort=False).groups.items():
+        g = out.loc[idx].sort_values("date")
+        missing = g["obs_status"].eq("missing")
+        runs, sizes = [], []
+        run = []
+        prev = None
+        for row_idx, rec in g.iterrows():
+            if bool(rec["obs_status"] == "missing") and (prev is None or (rec["date"]-prev).days == 1):
+                run.append(row_idx)
+            else:
+                if run: runs.append(run); sizes.append(len(run))
+                run = [row_idx] if rec["obs_status"] == "missing" else []
+            prev = rec["date"]
+        if run: runs.append(run); sizes.append(len(run))
+        for run_ids, size in zip(runs, sizes): out.loc[run_ids, "gap_length"] = size
+        days = len(g); weekends = int(g.loc[missing, "date"].dt.day_of_week.ge(5).sum())
+        rec = {"series_id": sid, "date_start": g.date.min(), "date_end": g.date.max(),
+               "calendar_days": days, "missing_numerator": int(missing.sum()), "missing_denominator": days,
+               "pct_missing": float(missing.mean()) if days else 0.0,
+               "source_missing": int(g.obs_status.eq("source_missing").sum()),
+               "invalid_removed": int(g.obs_status.eq("invalid_removed").sum()), "gap_count": len(sizes),
+               "gap_median": float(pd.Series(sizes).median()) if sizes else 0.0,
+               "gap_p90": float(pd.Series(sizes).quantile(.9)) if sizes else 0.0,
+               "gap_max": max(sizes, default=0), "weekend_missing": weekends,
+               "weekend_missing_share": weekends / int(missing.sum()) if missing.sum() else 0.0,
+               "missing_by_month": g.loc[missing].groupby(g.loc[missing, "date"].dt.strftime("%Y-%m")).size().to_dict(),
+               "holiday_diagnosis": "unavailable"}
+        summaries.append(rec)
+    for rec in summaries:
+        peers = [p for p in summaries if p["series_id"] != rec["series_id"] and
+                 all(rec[k] == p[k] for k in keys if k in rec and k in p)]
+        rec["overlapping_missing_dates"] = {p["series_id"]: sorted(set(out.loc[out.series_id.eq(rec["series_id"]) & out.obs_status.eq("missing"), "date"]) & set(out.loc[out.series_id.eq(p["series_id"]) & out.obs_status.eq("missing"), "date"])) for p in peers}
+    return out, summaries
+
+
+def classify_gap_patterns(df: pd.DataFrame, *, approved_holidays: Sequence[object] = (),
+                          source_weekend_schedules: Mapping[str, bool] | None = None) -> list[dict[str, Any]]:
+    """Classify missing runs causally as A/B/unclassified; weekend recurrence needs three ISO weeks."""
+    date_holidays = {pd.Timestamp(d).normalize() for d in approved_holidays}
+    schedules = source_weekend_schedules or {}
+    classified = []
+    for sid, group in df.groupby("series_id", sort=False):
+        g = group.sort_values("date").reset_index(drop=True)
+        missing_positions = [i for i, status in enumerate(g.obs_status) if status == "missing"]
+        runs = []
+        for pos in missing_positions:
+            if not runs or pos != runs[-1][-1] + 1: runs.append([pos])
+            else: runs[-1].append(pos)
+        seen_signatures: dict[tuple[int, ...], set[tuple[int, int]]] = {}
+        for run in runs:
+            dates = [pd.Timestamp(g.loc[i, "date"]).normalize() for i in run]
+            left, right = run[0]-1, run[-1]+1
+            bounded = left >= 0 and right < len(g) and g.loc[left, "obs_status"] == "observed" and g.loc[right, "obs_status"] == "observed"
+            weekend_only = all(d.day_of_week >= 5 for d in dates)
+            signature = tuple(d.day_of_week for d in dates)
+            week = dates[0].isocalendar()
+            wk = (int(week.year), int(week.week))
+            prior = seen_signatures.setdefault(signature, set())
+            recurrence = wk not in prior
+            if bounded and weekend_only and recurrence and len(prior) >= 2:
+                pattern = "B"
+            elif bounded and all(d in date_holidays for d in dates):
+                pattern = "B"
+            elif bounded and weekend_only and schedules.get(str(g.loc[run[0], "source_name"]), False):
+                pattern = "B"
+            elif bounded and len(dates) <= 3 and all(d.day_of_week < 5 for d in dates) and not any(d in date_holidays for d in dates) and recurrence and len(prior) == 0:
+                pattern = "A"
+            else:
+                pattern = "unclassified"
+            prior.add(wk)
+            classified.append({"series_id": sid, "dates": dates, "pattern": pattern})
+    return classified
+
+
+def impute_approved_gaps(df: pd.DataFrame, gaps: Sequence[Mapping[str, Any]], *, limit: int = 3) -> pd.DataFrame:
+    """Causally forward-fill only approved, bounded gap runs; preserve original gap_length and provenance."""
+    out = df.copy(deep=True)
+    if "date" not in out or "series_id" not in out or "obs_status" not in out or "price_idr" not in out:
+        raise _fail("Kolom wajib untuk imputasi gap tidak lengkap.", "E-PRE-GAP")
+    out["date"] = pd.to_datetime(out["date"], errors="raise").dt.normalize()
+    rejected = []
+    for gap in gaps:
+        dates = [pd.Timestamp(d).normalize() for d in gap.get("dates", ())]
+        reason = None
+        if gap.get("pattern") not in {"A", "B"}: reason = "pattern_not_approved"
+        elif not dates or len(dates) > limit: reason = "empty_or_over_limit"
+        elif len(set(dates)) != len(dates) or any((b-a).days != 1 for a,b in zip(dates,dates[1:])): reason = "dates_not_unique_consecutive"
+        if reason:
+            rejected.append({"series_id": gap.get("series_id"), "dates": dates, "reason": reason})
+            continue
+        if "series_id" not in gap:
+            rejected.append({"series_id": None, "dates": dates, "reason": "series_id_missing"}); continue
+        mask = out.series_id.eq(gap["series_id"])
+        rows_by_date = [out.index[mask & out.date.eq(day)].tolist() for day in dates]
+        if any(len(ixs) != 1 for ixs in rows_by_date):
+            rejected.append({"series_id": gap["series_id"], "dates": dates, "reason": "candidate_date_row_count_mismatch"}); continue
+        target_indices = [ixs[0] for ixs in rows_by_date]
+        if any(out.at[idx, "obs_status"] != "missing" for idx in target_indices):
+            rejected.append({"series_id": gap["series_id"], "dates": dates, "reason": "candidate_contains_nonmissing_status"}); continue
+        left = out.loc[mask & out.date.lt(dates[0])].sort_values("date").tail(1)
+        right = out.loc[mask & out.date.gt(dates[-1])].sort_values("date").head(1)
+        if left.empty or right.empty or left.iloc[0].obs_status != "observed" or right.iloc[0].obs_status != "observed" or (dates[0]-left.iloc[0].date).days != 1 or (right.iloc[0].date-dates[-1]).days != 1 or pd.isna(left.iloc[0].price_idr) or pd.to_numeric(pd.Series([left.iloc[0].price_idr]), errors="coerce").isna().iloc[0] or left.iloc[0].price_idr <= 0:
+            rejected.append({"series_id": gap["series_id"], "dates": dates, "reason": "valid_adjacent_observations_required"})
+            continue
+        source = left.iloc[0]
+        for idx in target_indices:
+            out.at[idx, "price_idr"] = source.price_idr
+            out.at[idx, "obs_status"] = "imputed_ffill"
+            if "is_imputed" in out: out.at[idx, "is_imputed"] = True
+            for col in ("source_name", "source_file", "retrieved_at"):
+                if col in out: out.at[idx, col] = source[col]
+    out.attrs["imputation_rejections"] = rejected
+    return out
+
+
+def add_gap_length_and_segments(df: pd.DataFrame, config: Mapping[str, Any] | None = None, *,
+                               max_gap_days_before_segment: int | None = None,
+                               min_segment_days: int | None = None) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """Return unchanged Layer 1 rows plus deterministic segment metadata split by original long missing runs."""
+    config = config or {}
+    max_gap_days_before_segment = (max_gap_days_before_segment if max_gap_days_before_segment is not None else
+                                   config.get("max_gap_days_before_segment", 7))
+    min_segment_days = min_segment_days if min_segment_days is not None else config.get("min_segment_days", 60)
+    if not {"date", "series_id", "obs_status"}.issubset(df.columns):
+        raise _fail("Kolom tanggal, series_id, dan obs_status wajib untuk segmentasi.", "E-PRE-GAP")
+    out = df.copy(deep=True)
+    out["date"] = pd.to_datetime(out["date"], errors="raise").dt.normalize()
+    # Identify runs using original calendar-missing rows only; imputed rows retain their original gap_length.
+    if "gap_length" in out:
+        long_gap = out["obs_status"].isin(["missing", "imputed_ffill"]) & out["gap_length"].gt(max_gap_days_before_segment)
+        long_dates = {sid: set(g.loc[long_gap.loc[g.index], "date"]) for sid, g in out.groupby("series_id", sort=False)}
+    else:
+        long_dates = {}
+        for sid, g in out.groupby("series_id", sort=False):
+            ordered=g.sort_values("date"); run=[]; dates=set(); prev=None
+            for _, row in ordered.iterrows():
+                if row.obs_status=="missing" and (prev is None or (row.date-prev).days==1): run.append(row.date)
+                else:
+                    if len(run)>max_gap_days_before_segment: dates.update(run)
+                    run=[row.date] if row.obs_status=="missing" else []
+                prev=row.date
+            if len(run)>max_gap_days_before_segment: dates.update(run)
+            long_dates[sid]=dates
+    metadata=[]
+    for sid,g in out.groupby("series_id",sort=False):
+        excluded=long_dates.get(sid,set()); chunks=[]; current=[]
+        for d in g.sort_values("date")["date"]:
+            if d in excluded:
+                if current: chunks.append(current); current=[]
+            else: current.append(d)
+        if current: chunks.append(current)
+        for i, dates in enumerate(chunks,1):
+            length=(dates[-1]-dates[0]).days+1
+            metadata.append({"segment_id":f"{sid}__segment_{i:03d}","series_id":sid,"start_date":dates[0],
+                             "end_date":dates[-1],"calendar_days":length,"is_eligible":length>=min_segment_days})
+    return out,metadata
 
 
 def preprocess_c(df: pd.DataFrame, config: Mapping[str, Any]) -> PreprocessingResult:

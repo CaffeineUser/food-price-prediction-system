@@ -206,16 +206,20 @@ def check_suspicious_validation_results(model_metrics: pd.DataFrame, naive_metri
 
     threshold = float(cfg.ml["leakage_alarm"]["h1_skill_vs_naive_gt"])
     horizon = int(cfg.ml["horizon"])
-    candidates = model_metrics.loc[model_metrics["h"].isin((1, horizon))]
+    model_h = pd.to_numeric(model_metrics["h"], errors="coerce")
+    naive_h = pd.to_numeric(naive_metrics["h"], errors="coerce")
+    candidates = model_metrics.loc[model_h.isin((1, horizon))].copy()
+    candidates["_h_numeric"] = model_h.loc[candidates.index]
     baselines = naive_metrics.loc[naive_metrics["model"].eq("naive")
-                                  & naive_metrics["h"].isin((1, horizon))]
+                                  & naive_h.isin((1, horizon))].copy()
+    baselines["_h_numeric"] = naive_h.loc[baselines.index]
     if candidates.empty or baselines.empty:
         raise ValueError("Hasil validation memerlukan MAE H1/H7 kandidat dan baseline naive")
 
     reports = []
     for (series_id, model), rows in candidates.groupby(["series_id", "model"], sort=True):
-        by_h = rows.set_index("h")["MAE"]
-        baseline = baselines.loc[baselines["series_id"].eq(series_id)].set_index("h")["MAE"]
+        by_h = rows.set_index("_h_numeric")["MAE"]
+        baseline = baselines.loc[baselines["series_id"].eq(series_id)].set_index("_h_numeric")["MAE"]
         if 1 not in by_h.index or horizon not in by_h.index or 1 not in baseline.index:
             raise ValueError(f"Metrik H1/H{horizon} tidak lengkap untuk {series_id}/{model}")
         model_h1, model_h7 = float(by_h.loc[1]), float(by_h.loc[horizon])
