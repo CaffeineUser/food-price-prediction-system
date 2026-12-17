@@ -634,3 +634,12 @@ Run lock berhasil untuk seri Beras, Cabai, dan Telur dengan config hash `88ed4d2
 Tambahkan pemeriksaan `require_final_gate` sebelum tahap final. Kunci yang hilang memakai `SelectionNotLockedError` (`E-SELECTION-NOT-LOCKED`, exit 3); hash konfigurasi yang berbeda memakai `LockViolationError` (`E-LOCK-VIOLATION`, exit 3). CLI `final` saat ini hanya menegakkan gerbang dan berhenti dengan pesan bahwa evaluasi metrik belum tersedia; evaluasi final sendiri menunggu T6.1. Ini membuat jalur penolakan dapat diuji tanpa membuka data uji.
 
 Tes integrasi menjalankan perintah `final` terhadap laporan belum terkunci dan terhadap laporan terkunci yang hash-nya menjadi basi setelah ambang konfigurasi berubah. Keduanya ditolak dengan exit 3. T11 reproduksibilitas dan T16 anti-shuffle dijalankan ulang dan lulus. Total verifikasi fokus: 7 tes lulus. Nilai konfigurasi proyek tidak diubah.
+
+
+### Tinjauan T5.12 - persetujuan membuka split uji (2026-12-18)
+
+Audit pada laporan lokal tiga seri mengonfirmasi 31 kandidat per seri terkunci dengan config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`. Baseline, ablasi, dan tuning berlabel validation dan memakai 151 origin dari `2026-01-30` sampai `2026-06-29`; metrik MAE laporan seleksi cocok dengan laporan tuning untuk seluruh 93 kandidat. CV menggunakan train plus validation, empat fold dengan 54 origin per fold, sampai `2026-07-06`. Tidak ada tuning, seleksi, atau metrik evaluasi final pada split uji.
+
+Temuan negatif yang disampaikan: Gerbang 3 lulus 21 tes leakage/T09 dengan fingerprint saat ini `21ed749dbf59e9c141cbeabc84c156e67212e33ec542ac3b96f2c5d02bac4c1`, sedangkan CV dan laporan seleksi masih menyimpan fingerprint sebelumnya `f1b02ff55505015a8b6da9241b5d0910f4c57cbf1c290ac3b96f2c5d02bac4c1`. Rerun `train all` terhenti saat tuning RF Cabai setelah kandidat `rf_05`; laporan RF Beras terbarui, tetapi tahap lintas-tahap belum dijalankan ulang penuh. Audit sesudahnya tetap mencocokkan MAE, hash konfigurasi, split, dan origin di semua 93 kandidat. Fingerprint lama dan rerun parsial dicatat sebagai keterbatasan keterlacakan.
+
+Keputusan pemilik proyek melalui instruksi eksplisit "bukalah split uji" pada 2026-12-18: menyetujui pembukaan split uji untuk evaluasi T6.1 setelah temuan negatif di atas dilaporkan. Persetujuan ini dicatat untuk Gerbang 4. Evaluasi metrik/prediksi uji belum dijalankan; T09 hanya memeriksa kronologi dan jumlah baris seluruh split.

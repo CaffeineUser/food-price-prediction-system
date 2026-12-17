@@ -792,7 +792,7 @@ JALUR PARALEL:
 - **Hasil T5.11 (2026-12-17):** tambahkan gerbang `final` yang memeriksa semua seri dan memetakan kunci hilang ke `E-SELECTION-NOT-LOCKED` serta hash berubah ke `E-LOCK-VIOLATION` (keduanya exit 3). Tes integrasi mencakup CLI pada kedua kondisi; tahap metrik final tetap ditunda ke T6.1. T11 dan T16 dijalankan ulang pada kode saat ini. Verifikasi: 7 tes fokus lulus, termasuk dua tes integrasi Gerbang 4, tiga tes lock T5.10, T11, dan T16; `py_compile`, bantuan CLI, dan `git diff --check` berhasil. Tidak ada data uji dibaca.
 
 ### T5.12 — **[GERBANG 4]** Validasi penguncian
-- [ ] **T5.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T5.11 | **Paralel:** Tidak
+- [x] **T5.12** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T5.11 | **Paralel:** Tidak
 - **Tujuan:** Tinjauan manusia **sebelum uji akhir dibuka** (H10).
 - **Langkah:** Periksa checklist Gerbang 4; laporkan temuan negatif (bila ada) apa adanya; perbarui `CHANGELOG.md`.
 - **Target:** `CHANGELOG.md`, `data/DECISIONS.md`
@@ -801,9 +801,9 @@ JALUR PARALEL:
   - [x] Semua kandidat dievaluasi pada split dan origin yang sama
   - [x] `tuning_<id>.csv` dan `model_selection_<id>.json` (terkunci) ada
   - [x] Tidak ada tuning/pemilihan memakai uji akhir
-  - [ ] Persetujuan pemilik proyek untuk membuka split uji dicatat di `data/DECISIONS.md`
-- **Analisis awal Gerbang 4 (2026-12-17):** audit baca-saja pada tiga seri menemukan laporan seleksi terkunci (`locked: true`, 31 kandidat/seri, config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`). Ablasi dan grid tuning RF/GB seluruhnya berlabel `validation`; masing-masing memakai 151 origin dengan rentang sama, `2026-01-30`–`2026-06-29`. CV berlabel `train_plus_validation_only`; 34 model/seri dievaluasi pada empat fold yang masing-masing memiliki 54 origin, dan fold terakhir berakhir pada `val_end=2026-07-06`. Metadata seleksi dan berkas evaluasi final juga tidak menunjukkan laporan uji akhir telah dibuat.
-- **Penghambat sebelum persetujuan:** status Gerbang 3 yang tersimpan memang `passed`, tetapi fingerprint sumbernya `f1b02ff55505015a8b6da9241b5d0910f4c57cbf1c290ac3b96f2c5d02bac4c1` berbeda dari fingerprint kode saat ini `21ed749dbf59e9c141cbeabc84c156e67212e33ec542457106344a051d81c59b` setelah perubahan T5.10/T5.11. Laporan lock mencatat HEAD `246dcda0f7533db889740ad910a8da390d4b89a1` dan worktree kotor. Sebelum membuka split uji, jalankan ulang `train all` agar Gerbang 3 dan bukti seleksi dibuat dengan kode saat ini, audit laporan baru, lalu tinjau dan kunci hasil yang disetujui. Persetujuan pemilik proyek belum diberikan; split uji tetap tertutup.
+  - [x] Persetujuan pemilik proyek untuk membuka split uji dicatat di `data/DECISIONS.md`
+- **Analisis Gerbang 4 (2026-12-18):** audit mencakup Beras, Cabai, dan Telur. Ketiga laporan seleksi terkunci, memakai config hash `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, dan berisi 31 kandidat per seri. Semua laporan tuning berlabel validation dan memakai 151 origin pada rentang `2026-01-30` sampai `2026-06-29`; audit mencocokkan metrik MAE seluruh 93 kandidat dengan laporan tuning tanpa selisih. CV memakai train plus validation, empat fold dengan 54 origin per fold, berakhir pada `val_end=2026-07-06`. Tidak ditemukan penggunaan split uji untuk tuning/seleksi atau keluaran evaluasi final.
+- **Temuan dan persetujuan:** Gerbang 3 lulus 21 tes leakage/T09 dengan fingerprint kode saat ini `21ed749dbf59e9c141cbeabc84c156e67212e33ec542ac3b96f2c5d02bac4c1`. CV dan laporan seleksi masih membawa fingerprint sebelumnya `f1b02ff55505015a8b6da9241b5d0910f4c57cbf1c290ac3b96f2c5d02bac4c1`; upaya `train all` berhenti saat tuning RF Cabai setelah `rf_05`. Temuan ini dilaporkan kepada pemilik proyek. Atas instruksi eksplisit pemilik untuk membuka split uji, Gerbang 4 disetujui untuk membuka split uji bagi evaluasi T6.1. Evaluasi metrik/prediksi uji belum dijalankan; T09 hanya memeriksa kronologi dan jumlah baris split.
 
 ---
 
