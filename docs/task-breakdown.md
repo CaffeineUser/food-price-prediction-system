@@ -772,13 +772,14 @@ JALUR PARALEL:
 ## E5.3 — Penguncian
 
 ### T5.10 — `train lock` dan `--confirm-lock`
-- [ ] **T5.10** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T5.9 | **Paralel:** Tidak
+- [x] **T5.10** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T5.9 | **Paralel:** Tidak
 - **Tujuan:** Mengunci seleksi sebelum uji akhir (Gerbang 4).
 - **Langkah:** Tandai `locked: true`, simpan `config_hash`, `data_spec_version`, hash komit (bila git; OA-08); `train all` berhenti di `lock` menunggu `--confirm-lock`; catat di `DECISIONS.md`.
 - **Target:** `src/train.py`, `reports/model_selection_<series_id>.json`, `data/DECISIONS.md`
 - **Output:** Seleksi terkunci.
 - **DoD:**
-  - [ ] Perubahan `config_hash` setelah kunci terdeteksi
+  - [x] Perubahan `config_hash` setelah kunci terdeteksi
+- **Hasil T5.10 (2026-12-17):** tambahkan `train lock` yang memvalidasi laporan lengkap per seri, mencocokkan hash konfigurasi aktif, lalu memperbarui laporan secara atomik dengan `locked`, versi data, hash commit, dan status kebersihan worktree. `validate_selection_lock` menolak laporan belum terkunci atau hash yang berubah. `train all` menjalankan tahapan sampai seleksi dan berhenti di batas Gerbang 4; pemanggilan ulang dengan `--confirm-lock` hanya mengunci laporan yang ditinjau. Tiga laporan T5.9 lokal berhasil dikunci dengan hash konfigurasi `88ed4d217b02e1a5508b5be2a1a289672d70f913185b27fd55b763ee8dd6cb04`, data-spec `0.2`, commit `246dcda0f7533db889740ad910a8da390d4b89a1`; worktree ditandai kotor (peringatan OA-08). Verifikasi: 7 tes unit fokus lulus, `py_compile` dan bantuan CLI berhasil. Tidak membuka data uji.
 
 ### T5.11 — Tes penegakan Gerbang 4 dan reproduksibilitas
 - [ ] **T5.11** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T5.10 | **Paralel:** Tidak
