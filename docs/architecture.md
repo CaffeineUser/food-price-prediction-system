@@ -388,7 +388,8 @@ Satu titik masuk `python -m src.train` (NFR-REP-002) dengan sub-perintah yang me
 | `prepare` | 0 (+ data-spec §9) | `prices_long_clean.csv`, `quality_report_<id>.json` | **Gerbang 0/1**: berhenti (exit 2) jika `gate_status = FAIL` atau ada pemeriksaan BLOCK |
 | `features` | 1–2 | `features_<id>.csv`, tanggal batas split ditulis ke `DECISIONS.md` | **Gerbang 2**: ukuran blok memenuhi ml-spec §7.2; jika tidak, seri ditolak |
 | `check` | 3 | menjalankan `pytest -m leakage` | **Gerbang 3**: seluruh tes T01–T16 relevan harus lulus; tanpa itu `select` menolak berjalan |
-| `select` | 4–7 | `tuning_<id>.csv`, `model_selection_<id>.json` (`locked: false`) | Hanya memakai latih+validasi; uji akhir tak dapat dibuka |
+| `select` | 4–7 (baseline) | `baseline_validation.csv`, `model_validation.csv`, alarm validasi | Menghasilkan baseline awal sebelum ablasi/tuning; hanya validasi |
+| `select-models` | 7 | `model_selection_<id>.json` (`locked: false`) | Terapkan K1–K6 memakai baseline, B*, tuning, dan CV yang cocok; hanya latih+validasi |
 | `lock` | 8 | menandai `model_selection_<id>.json` dengan `locked: true`, `config_hash`, `data_spec_version`, hash komit | **Gerbang 4**: mengunci sebelum uji |
 | `final` | 9–10 | metrik uji akhir semua kandidat, `models/model_<id>.joblib` + sidecar, verifikasi muat ulang | Menolak jalan jika seleksi belum terkunci **atau** `config_hash` berubah sejak kunci (ml-spec K7, K10) |
 | `report` | 11 | `reports/evaluation_report.md`, grafik | — |
