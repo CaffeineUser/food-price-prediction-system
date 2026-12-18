@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T6.8 penutupan P6:** verifikasi checklist keluar terhadap run uji T6.1, laporan evaluasi, dan tiga bundle final yang berhasil dimuat serta lolos validasi metadata/hash. Metrik 1.728 baris mencakup seluruh kandidat, seri, horizon/agregat, dan sensitivitas. Bukti load/round-trip ditautkan ke T6.5 dan T6.7; pengecualian grafik yang memerlukan prediksi per-origin tetap dinyatakan dalam laporan sesuai keputusan pemilik proyek.
+
+### 2026-12-18
 - **T6.7 tes kontrak artefak:** tambahkan pemeriksaan round-trip forecast sebelum/sesudah simpan dan muat, serta beri nama tes berdasarkan T12, T13, TA-09, TA-11, dan K13. Tes membuktikan metadata/fitur tidak valid dan traversal ID ditolak, kegagalan publikasi memulihkan pasangan artefak lama, serta metrik `diff_lag1` tetap pada skala harga Rupiah. Verifikasi terarah: 61 tes lulus.
 
 ### 2026-12-18

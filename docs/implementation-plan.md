@@ -369,10 +369,12 @@ Pemetaan ke tujuan pengguna: pengumpulan/validasi/preprocessing = T1, T3; featur
 
 **Verifikasi / keluar tahap**
 
-- [ ] Metrik uji akhir untuk semua kandidat tersimpan; klaim performa hanya berdasarkan tabel ini (NFR-VAL-004).
-- [ ] `models/model_<series_id>.joblib` + sidecar ada; muat ulang identik (AC-F06.2); metadata lengkap (AC-F06.3).
-- [ ] `evaluation_report.md` memuat pernyataan eksplisit lebih baik/setara/lebih buruk dari naive per model dan komoditas, serta bagian keterbatasan.
-- [ ] `CHANGELOG.md` diperbarui.
+- [x] Metrik uji akhir untuk semua kandidat tersimpan; klaim performa hanya berdasarkan tabel ini (NFR-VAL-004).
+- [x] `models/model_<series_id>.joblib` + sidecar ada; muat ulang identik (AC-F06.2); metadata lengkap (AC-F06.3).
+- [x] `evaluation_report.md` memuat pernyataan eksplisit lebih baik/setara/lebih buruk dari naive per model dan komoditas, serta bagian keterbatasan.
+- [x] `CHANGELOG.md` diperbarui.
+
+**Validasi keluar P6 (T6.8, 2026-12-18):** run T6.1 `20261217T222457003024Z` memiliki 1.728 baris untuk 3 seri, masing-masing 32 model (31 kandidat ML + naive), 9 horizon/agregat, dan 2 sensitivitas. Ketiga bundle final berhasil dimuat lewat `artifacts.load_bundle`; pemeriksaan lock/config hash, metadata, metrik model dan baseline berhasil. Kesamaan prediksi muat ulang dibuktikan oleh verifikasi proses baru saat penyimpanan T6.5 dan tes round-trip sintetis T6.7 (61 tes terarah lulus). Laporan T6.6 memuat perbandingan naive per kandidat/seri serta keterbatasan; grafik aktual-vs-prediksi dan contoh forecast yang tidak tersedia telah dinyatakan eksplisit sesuai keputusan pemilik proyek.
 
 | Risiko | Mitigasi |
 |---|---|
