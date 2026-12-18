@@ -25,9 +25,14 @@ class Naive:
 
 
 def test_ta02_only_forecasting_module_defines_recursive_forecast():
-    source_root = Path(__file__).resolve().parents[2] / "src"
+    repo_root = Path(__file__).resolve().parents[2]
+    source_root = repo_root / "src"
+    paths = list(source_root.glob("*.py"))
+    app_path = repo_root / "app.py"
+    if app_path.is_file():
+        paths.append(app_path)
     definitions = []
-    for path in source_root.glob("*.py"):
+    for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         definitions.extend(path.name for node in ast.walk(tree)
                            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))

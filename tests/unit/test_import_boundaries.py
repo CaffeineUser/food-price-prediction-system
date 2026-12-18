@@ -6,10 +6,12 @@ import pytest
 
 
 pytestmark = pytest.mark.architecture
-SRC = Path(__file__).resolve().parents[2] / "src"
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src"
 ONLINE_MODULES = {"app", "service", "registry", "history", "presentation"}
 OFFLINE_MODULES = {"train", "evaluate", "preprocessing"}
 ONLINE_FORBIDDEN = {"train", "evaluate", "preprocessing", "quality", "data_loader", "splits", "estimators"}
+APP_FORBIDDEN = ONLINE_FORBIDDEN | {"joblib", "forecasting", "history", "feature_engineering"}
 OFFLINE_FORBIDDEN = {"gradio", "app", "service", "presentation"}
 FORBIDDEN_FORECAST_IMPORTS = {"joblib", "gradio", "matplotlib"}
 FILE_IO_CALLS = {
@@ -65,13 +67,17 @@ def _cycles(graph: dict[str, set[str]]) -> list[tuple[str, ...]]:
 
 def test_ta01_import_layers_have_no_forbidden_edges_or_cycles():
     paths = sorted(SRC.glob("*.py"))
+    app_path = ROOT / "app.py"
+    if app_path.is_file():
+        paths.append(app_path)
     trees = {path.stem: ast.parse(path.read_text(encoding="utf-8"), filename=str(path)) for path in paths}
     graph = {name: _imports(tree, name) & trees.keys() for name, tree in trees.items()}
     violations = []
 
     for name, tree in trees.items():
         if name in ONLINE_MODULES:
-            violations.extend(f"{name} imports offline module {dep}" for dep in _imports(tree, name) & ONLINE_FORBIDDEN)
+            forbidden = APP_FORBIDDEN if name == "app" else ONLINE_FORBIDDEN
+            violations.extend(f"{name} imports forbidden module {dep}" for dep in _imports(tree, name) & forbidden)
         if name in OFFLINE_MODULES:
             violations.extend(f"{name} imports online module {dep}" for dep in _imports(tree, name) & OFFLINE_FORBIDDEN)
 

@@ -992,24 +992,25 @@ JALUR PARALEL:
 - **Verifikasi:** `.venv` `python -m pytest tests/integration/test_service_failures.py tests/unit/test_service_security.py tests/unit/test_inference_fixtures.py tests/unit/test_service.py tests/unit/test_registry.py -q -p no:cacheprovider --basetemp=.pytest-t76-service`: 43 passed. `py_compile` untuk tes dan generator fixture serta `git diff --check` berhasil.
 
 ### T7.7 — Tes arsitektur inferensi (TA-01–TA-05)
-- [ ] **T7.7** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.5 | **Paralel:** Ya (dengan T7.6)
+- [x] **T7.7** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.5 | **Paralel:** Ya (dengan T7.6)
 - **Tujuan:** Membuktikan pemisahan training–inference dan kesetaraan evaluasi–aplikasi.
 - **Langkah:** Perluas TA-01 (semua modul online); TA-02; TA-03 (untuk origin `T` yang sama `service.predict` dengan jam disuntik = `rolling_origin_eval`); TA-04 (monkeypatch `fit` melempar; seluruh `predict` lulus); TA-05 (aplikasi hanya menulis `logs/`); uji bahwa RF `n_jobs=1` memberi prediksi identik.
 - **Target:** `tests/unit/test_import_boundaries.py`, `tests/integration/test_equivalence.py`, `tests/architecture/`
 - **Output:** Tes lulus.
 - **DoD:**
-  - [ ] TA-01–TA-05 lulus
-- **Implementasi (parsial):** TA-01/02 diperluas untuk seluruh modul online dan pemanggilan service/evaluator ke `forecasting.recursive_forecast` yang sama; TA-03 membandingkan keluaran service dan rolling-origin pada origin yang sama; TA-04 mematikan `fit` lalu menjalankan prediksi; TA-05 memeriksa jalur service dalam direktori proyek read-only dengan log di `logs/`; serta Random Forest membuktikan prediksi identik setelah `n_jobs` diubah ke nilai konfigurasi. `app.py` belum dibuat (task T8.6), sehingga jaminan hanya-log untuk handler aplikasi belum dapat diverifikasi. T7.7 dan DoD tetap belum dicentang sampai aplikasi tersedia.
-- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_import_boundaries.py tests/unit/test_single_implementation.py tests/integration/test_equivalence.py tests/unit/test_inference_architecture.py tests/unit/test_service.py -q -p no:cacheprovider --basetemp=.pytest-t77-architecture`: 23 passed. Pemeriksaan TA-05 di sini mencakup jalur service saja, bukan `app.py`.
+  - [x] TA-01–TA-05 lulus
+- **Implementasi:** TA-01 dan TA-02 diperluas agar mencakup `app.py` di root repo (selain `src/*.py`), termasuk larangan impor `joblib`/`forecasting`/`history`/`feature_engineering` di `app.py`. TA-04 dan TA-05 diperluas untuk `app.on_predict`, `app.setup_logging`, `app.build_app`, `app.on_commodity_change`, dan `app.on_region_change` pada direktori proyek read-only dengan log hanya di `logs/app.log`.
+- **Verifikasi (2026-12-18):** `.venv` `python -m pytest tests/unit/test_import_boundaries.py tests/unit/test_single_implementation.py tests/integration/test_equivalence.py tests/unit/test_inference_architecture.py -v -p no:cacheprovider --basetemp=.pytest-t77-recheck`: **10 passed**. Cakupan meliputi batas impor dan siklus, satu implementasi forecasting bersama evaluator/service, kesamaan forecast pada origin yang sama, `fit` yang dinonaktifkan untuk prediksi service dan handler app, tulis hanya ke log pada direktori proyek read-only, serta prediksi RF identik dengan `n_jobs=1`. `git diff --check` berhasil.
 
 ### T7.8 — Validasi fase P7
-- [ ] **T7.8** | **Prioritas:** High | **Estimasi:** 0,5 jam | **Dependensi:** T7.6, T7.7 | **Paralel:** Tidak
+- [x] **T7.8** | **Prioritas:** High | **Estimasi:** 0,5 jam | **Dependensi:** T7.6, T7.7 | **Paralel:** Tidak
 - **Tujuan:** Menutup fase.
 - **Langkah:** Jalankan `pytest -m "unit or integration or architecture"`; TA-13 diukur dengan artefak ukuran realistis begitu tersedia (ditunda ke T9.2 bila artefak nyata belum ada); perbarui `CHANGELOG.md`.
 - **Target:** `CHANGELOG.md`
 - **Output:** P7 ditutup.
 - **DoD:**
-  - [ ] Semua tes P7 lulus; `service.predict` tidak pernah melempar ke pemanggil
+  - [x] Semua tes P7 lulus; `service.predict` tidak pernah melempar ke pemanggil
+- **Verifikasi (2026-12-18):** `.venv` `python -m pytest -m "unit or integration or architecture" -p no:cacheprovider --basetemp=.pytest-t78-validation`: **907 passed, 40 deselected**. Suite mencakup unit, integrasi, dan arsitektur; tes service memastikan jalur sukses, penolakan terduga, dan kegagalan tak terduga dikembalikan sebagai `PredictionOutcome`. TA-13 belum diukur karena DoD menjadwalkan pengukuran dengan artefak ukuran realistis ke T9.2.
 
 ---
 
@@ -1020,55 +1021,65 @@ JALUR PARALEL:
 ## E8.1 — Presentasi (fungsi murni)
 
 ### T8.1 — Formatter Rupiah, tanggal, persen
-- [ ] **T8.1** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T7.5 | **Paralel:** Ya (dengan T8.2–T8.4)
+- [x] **T8.1** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T7.5 | **Paralel:** Ya (dengan T8.2–T8.4)
 - **Tujuan:** Format konsisten (NFR-USA-004, UI spec §10.1).
 - **Langkah:** `Rp 14.250/kg` (titik ribuan, tanpa desimal); `DD MMM YYYY` dengan bulan Indonesia (Jan, Feb, Mar, Apr, Mei, Jun, Jul, Agu, Sep, Okt, Nov, Des) **tanpa bergantung locale OS**; persen berkoma `3,2%`; "N hari yang lalu".
 - **Target:** `src/presentation.py`
 - **Output:** Formatter.
 - **DoD:**
-  - [ ] Formatter hanya membulatkan tampilan, tidak mengubah nilai estimasi
+    - [x] Formatter hanya membulatkan tampilan, tidak mengubah nilai estimasi
+  - **Implementasi:** Tambahkan formatter murni `format_rupiah`, `format_date_id`, `format_percent`, dan `format_days_ago` di `src/presentation.py`. Harga dibulatkan hanya saat membentuk teks, tanggal memakai tabel bulan Indonesia tetap tanpa locale OS, dan persen menerima nilai percent-point lalu memakai satu desimal berkoma.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_presentation.py -q -p no:cacheprovider --basetemp=.pytest-t81-presentation`: 27 passed. `python -m py_compile src/presentation.py tests/unit/test_presentation.py` dan `git diff --check` berhasil.
 
 ### T8.2 — Banner, ringkasan, tabel, galat, keterbatasan, CSS callout
-- [ ] **T8.2** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T8.1, T7.5 | **Paralel:** Ya (dengan T8.3, T8.4)
+- [x] **T8.2** | **Prioritas:** Critical | **Estimasi:** 2,5 jam | **Dependensi:** T8.1, T7.5 | **Paralel:** Ya (dengan T8.3, T8.4)
 - **Tujuan:** UI-07, UI-08, UI-09, UI-13 dan galat.
 - **Langkah:** `render_banner` (urutan UI spec §8.4; peringatan estimasi memuat tiga unsur: bukan harga aktual/resmi, bukan jaminan, galat dapat membesar di akhir horizon); `render_summary`; `render_table` (4 kolom, tepat 7 baris, label "Estimasi", keterangan di bawah); `render_limitations` (butir 1–6 dan 8; butir 7 hanya bila `n_imputed > 0`); `render_error` (struktur UI spec §8.2); CSS callout ringkas (ikon + label teks + garis tepi, kontras ≥ 4,5:1). Teks galat hanya dari `errors.py`.
 - **Target:** `src/presentation.py`
 - **Output:** Fungsi `render_*` murni.
 - **DoD:**
-  - [ ] Tidak ada kata terlarang UI spec §10.3 ("akurat", "pasti", "dijamin", "rekomendasi", dll.)
-  - [ ] Fungsi dapat diuji tanpa Gradio
+  - [x] Tidak ada kata terlarang UI spec §10.3 ("akurat", "pasti", "dijamin", "rekomendasi", dll.)
+  - [x] Fungsi dapat diuji tanpa Gradio
+  - **Implementasi:** `src/presentation.py` kini menyediakan `render_banner`, `render_summary`, `render_table`, `render_limitations`, `render_error`, dan `callout_css`. Banner merender peringatan tetap lalu peringatan yang didukung sesuai urutan spesifikasi; tabel berupa DataFrame pandas tujuh hari dan renderer tidak mengimpor Gradio.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_presentation.py tests/unit/test_presentation_t82.py -q -p no:cacheprovider --basetemp=.pytest-t82-presentation`: 37 passed. `python -m py_compile src/presentation.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py` dan `git diff --check` berhasil.
 
 ### T8.3 — `render_figure` (Matplotlib OO)
-- [ ] **T8.3** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T8.1 | **Paralel:** Ya
+- [x] **T8.3** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T8.1 | **Paralel:** Ya
 - **Tujuan:** UI-10 (UI spec §6.3).
 - **Langkah:** `matplotlib.figure.Figure` OO + backend `Agg`, latar putih, jendela 90 hari (`ui.plot_history_days`); aktual solid vs estimasi putus-putus + penanda (tidak hanya warna); garis vertikal `T` berlabel; celah data sebagai putus (tanpa interpolasi); judul, label sumbu bersatuan, tick sumbu X ≤ 6 berformat bulan Indonesia, legenda; keterangan teks di bawah grafik; nilai plot = nilai tabel.
 - **Target:** `src/presentation.py`
 - **Output:** `render_figure`.
 - **DoD:**
-  - [ ] Tidak memakai `pyplot` global (atau `plt.close(fig)` di `finally`)
+  - [x] Tidak memakai `pyplot` global (atau `plt.close(fig)` di `finally`)
+  - **Implementasi:** Tambahkan `render_figure` berbasis `Figure` dan `FigureCanvasAgg` tanpa `pyplot`. Jendela riwayat diterima lewat `history_days` dari `cfg.app["ui"]["plot_history_days"]`; grafik mempertahankan celah NaN, memakai garis aktual solid dan estimasi putus-putus berpenanda, serta menyamakan pembulatan estimasi dengan tabel.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py -q -p no:cacheprovider --basetemp=.pytest-t83-presentation`: 44 passed. `python -m py_compile src/presentation.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py` dan `git diff --check` berhasil.
 
 ### T8.4 — `render_info` (UI-11)
-- [ ] **T8.4** | **Prioritas:** High | **Estimasi:** 0,75 jam | **Dependensi:** T8.1 | **Paralel:** Ya
+- [x] **T8.4** | **Prioritas:** High | **Estimasi:** 0,75 jam | **Dependensi:** T8.1 | **Paralel:** Ya
 - **Tujuan:** Informasi model dan data dari metadata (`AC-F12.1`, `AC-F12.4`; ringkasan UI-08 sudah ditangani `render_summary` di T8.2).
 - **Langkah:** Subbagian Model dan Data (UI spec §7.1) seluruhnya dari `metadata`; baris `imputation` hanya bila `n_imputed > 0`; `beats_naive` dalam bahasa awam; catatan `W-LIB-VERSION`/`W-MODEL-OLDER-THAN-DATA` kecil.
 - **Target:** `src/presentation.py`
 - **Output:** `render_info`.
 - **DoD:**
-  - [ ] Tidak ada nilai tertulis tetap; nilai berasal dari metadata
+  - [x] Tidak ada nilai tertulis tetap; nilai berasal dari metadata
+  - **Implementasi:** Tambahkan `render_info` yang menampilkan seluruh field UI-11 dari `response.model_info`; teks atribusi diterima dari `attribution.source_text` konfigurasi seperti ditetapkan UI spec §7.1. Versi pustaka dan peringatan umur model tampil kecil, pembanding naive memakai bahasa awam, dan baris imputasi hanya muncul bila `n_imputed > 0`. Metadata wajib yang hilang ditolak tanpa nilai pengganti.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py -q -p no:cacheprovider --basetemp=.pytest-t84-presentation`: 49 passed. `python -m py_compile src/presentation.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py` dan `git diff --check` berhasil.
 
 ### T8.5 — `render_metrics` (UI-12, opsional)
-- [ ] **T8.5** | **Prioritas:** Low | **Estimasi:** 0,5 jam | **Dependensi:** T8.4 | **Paralel:** Ya
+- [x] **T8.5** | **Prioritas:** Low | **Estimasi:** 0,5 jam | **Dependensi:** T8.4 | **Paralel:** Ya
 - **Tujuan:** Metrik per horizon (F-15, SEBAIKNYA).
 - **Langkah:** Markdown berisi catatan periode uji, tabel MAE/MAPE `h=1…7` + rata-rata + kolom MAE tebakan sederhana (RD-06), keterangan istilah, catatan "bukan jaminan"; catatan `refit_scope`. Aktif bila `ui.show_horizon_metrics: true`. **[BOLEH DIPANGKAS]**.
 - **Target:** `src/presentation.py`
 - **Output:** `render_metrics`.
 - **DoD:**
-  - [ ] Dipangkas dengan dampak dinyatakan, atau lulus UX-AC-22
+  - [x] Dipangkas dengan dampak dinyatakan, atau lulus UX-AC-22
+  - **Implementasi:** Tambahkan `render_metrics` yang menampilkan periode dan jumlah origin uji, MAE/MAPE H1–H7 dan macro, serta MAE baseline naive. Renderer membaca hasil evaluasi dan provenance metadata; panel kosong bila `ui.show_horizon_metrics` menonaktifkannya. Service meneruskan metadata baseline/evaluasi/refit yang dibutuhkan tanpa mengubah struktur `horizon_metrics`.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py tests/unit/test_presentation_t85.py tests/unit/test_service.py -q -p no:cacheprovider --basetemp=.pytest-t85-presentation`: 70 passed. `python -m py_compile src/presentation.py src/service.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py tests/unit/test_presentation_t85.py` dan `git diff --check` berhasil.
 
 ## E8.2 — Aplikasi
 
 ### T8.6 — `app.py`: layout, handler, startup
-- [ ] **T8.6** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T8.2, T8.3, T8.4, T0.4 | **Paralel:** Tidak
+- [x] **T8.6** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T8.2, T8.3, T8.4, T0.4 | **Paralel:** Tidak
 - **Tujuan:** `gr.Blocks` satu halaman sesuai UI spec §3.
 - **Langkah:**
   1. Urutan: header → input → banner → ringkasan → tabel + grafik → accordion (Info terbuka; Metrik dan Keterbatasan tertutup) → footer atribusi (NFR-SEC-005).
@@ -1079,17 +1090,21 @@ JALUR PARALEL:
 - **Target:** `app.py`
 - **Output:** Aplikasi dapat dijalankan dengan fixture.
 - **DoD:**
-  - [ ] `app.py` hanya memanggil `service` dan `presentation` (DR-01)
-  - [ ] Aplikasi tidak crash saat registry kosong (UX-AC-29)
+  - [x] `app.py` hanya memanggil `service` dan `presentation` (DR-01)
+  - [x] Aplikasi tidak crash saat registry kosong (UX-AC-29)
+  - **Implementasi:** Buat `app.py` dengan startup konfigurasi → logging berotasi → registry → pemeriksaan berkas riwayat, layout satu halaman, pergantian wilayah/keterbatasan, dan peluncuran lokal dari konfigurasi. Handler prediksi mendelegasikan inferensi ke `service` dan seluruh tampilan ke `presentation`; keenam output tetap, dibersihkan saat penolakan maupun kegagalan render. Pilihan tanpa model tetap menampilkan banner informatif dan tombol nonaktif.
+  - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_app.py tests/unit/test_service.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py tests/unit/test_presentation_t85.py -q -p no:cacheprovider --basetemp=.pytest-t86-app`: 74 passed. `python -m py_compile app.py src/service.py src/presentation.py tests/unit/test_app.py tests/unit/test_service.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py tests/unit/test_presentation_t85.py` dan `git diff --check` berhasil.
 
 ### T8.7 — Tes otomatis presentasi dan app
-- [ ] **T8.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T8.6 | **Paralel:** Tidak
+- [x] **T8.7** | **Prioritas:** Critical | **Estimasi:** 1,5 jam | **Dependensi:** T8.6 | **Paralel:** Tidak
 - **Tujuan:** Memverifikasi kriteria UI/UX yang dapat diotomatisasi.
 - **Langkah:** Format `render_*` (7 baris tabel, tanggal berurutan dari `T+1`, `Rp 14.250`); tidak ada kata terlarang; UX-AC-13 (grafik = tabel); UX-AC-14 (≥ 100 render grafik tidak menumpuk `Figure` di `pyplot`); TA-07 (sukses lalu gagal → hanya banner); UX-AC-30 (satu komponen gagal render → seluruh keluaran gagal); UX-AC-26 (pesan galat tanpa jalur/traceback); UX-AC-05/06/07.
 - **Target:** `tests/unit/test_presentation.py`, `tests/integration/test_app_handlers.py`
 - **Output:** Tes lulus.
 - **DoD:**
-  - [ ] Seluruh UX-AC bertanda **O** lulus
+  - [x] Seluruh UX-AC bertanda **O** lulus
+  - **Implementasi:** Tambahkan integrasi UI berbasis artefak/CSV sintetis untuk seluruh UX-AC berstatus O: pilihan registry, perilaku handler enam output, ringkasan/tabel/grafik/info/metrik/keterbatasan, semua galat BLOCK, clear-on-error, pemulihan setelah gagal, dan batas waktu prediksi hangat. Tambahkan verifikasi 100 render tanpa registry `pyplot`. Panel info kini juga menampilkan tanggal observasi terakhir dari `origin_date` sesuai UX-AC-18.
+  - **Verifikasi:** `.venv` `python -m pytest tests/integration/test_app_handlers.py tests/unit/test_app.py tests/unit/test_presentation.py tests/unit/test_presentation_t82.py tests/unit/test_presentation_t83.py tests/unit/test_presentation_t84.py tests/unit/test_presentation_t85.py tests/unit/test_service.py tests/unit/test_registry.py -q -p no:cacheprovider --basetemp=.pytest-t87-ui`: 90 passed. Uji prediksi dan render hangat memenuhi batas UX-AC-40 (≤ 5 detik). `python -m py_compile` untuk modul/tes terkait dan `git diff --check` berhasil.
 
 ### T8.8 — Uji manual responsif, aksesibilitas, dan konten
 - [ ] **T8.8** | **Prioritas:** High | **Estimasi:** 1,25 jam | **Dependensi:** T8.6 | **Paralel:** Ya (dengan T8.7)
@@ -1099,6 +1114,7 @@ JALUR PARALEL:
 - **Output:** Catatan uji manual terdokumentasi.
 - **DoD:**
   - [ ] Setiap UX-AC bertanda M memiliki catatan lulus/gagal beserta tindak lanjut
+- **Progres (2026-12-18):** Catatan awal tersedia di `reports/manual_ui_test.md`. Aplikasi merespons HTTP 200, tetapi Chrome headless gagal saat inisialisasi GPU sehingga viewport, interaksi keyboard/sentuh, zoom, dan klik ganda belum terverifikasi; uji dengan tiga pengguna juga belum dilakukan (UX-AC-39 dijadwalkan T9.4). T8.8 dan DoD tetap belum dicentang.
 
 ### T8.9 — Validasi fase P8
 - [ ] **T8.9** | **Prioritas:** High | **Estimasi:** 0,5 jam | **Dependensi:** T8.7, T8.8, T8.5 (bila dikerjakan) | **Paralel:** Tidak
