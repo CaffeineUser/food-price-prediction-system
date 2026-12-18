@@ -71,7 +71,7 @@ def _history():
     return pd.Series([100.0 + day * 0.25 for day in range(len(index))], index=index, dtype="float64")
 
 
-def test_validate_metadata_accepts_complete_contract_and_rejects_missing_or_bad_fields():
+def test_t12_validate_metadata_rejects_incomplete_and_mismatched_feature_contracts():
     artifacts.validate_metadata(_metadata(), _CFG)
     with pytest.raises(ArtifactMetadataError):
         artifacts.validate_metadata({key: value for key, value in _metadata().items() if key != "metrics_test"}, _CFG)
@@ -110,7 +110,7 @@ def test_save_bundle_archives_previous_version_as_a_pair(tmp_path):
     assert artifacts.joblib.load(first)["metadata"]["model_version"] == "v0.2.0"
 
 
-def test_save_failure_during_sidecar_replace_restores_old_pair_and_cleans_temps(tmp_path, monkeypatch):
+def test_ta11_mid_save_failure_restores_previous_artifact_pair_and_cleans_temps(tmp_path, monkeypatch):
     path = artifacts.save_bundle(_bundle("v0.1.0"), tmp_path, _history(), cfg=_CFG)
     sidecar = path.with_suffix(".meta.json")
     original_model, original_sidecar = path.read_bytes(), sidecar.read_bytes()
@@ -186,7 +186,7 @@ def test_load_bundle_returns_inference_only_model_bundle(tmp_path):
     assert path.exists()
 
 
-def test_load_bundle_uses_series_id_only_and_types_missing_or_invalid_requests(tmp_path):
+def test_ta09_artifact_lookup_rejects_path_traversal_in_series_id(tmp_path):
     with pytest.raises(ArtifactMissingError) as missing:
         artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
     assert missing.value.code == "E-ART-001"
@@ -238,3 +238,18 @@ def test_load_bundle_applies_configured_single_worker_to_random_forest(tmp_path)
     loaded = artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
 
     assert loaded.model._FrozenEstimator__estimator.n_jobs == int(_CFG.app["runtime"]["rf_predict_n_jobs"])
+
+
+def test_t13_forecast_matches_after_save_and_fresh_process_verification(tmp_path):
+    from src.forecasting import recursive_forecast
+
+    bundle = _bundle()
+    history = _history()
+    before = recursive_forecast(history, bundle.to_spec(), horizon=int(_CFG.ml["horizon"]), cfg=_CFG)
+
+    artifacts.save_bundle(bundle, tmp_path, history, cfg=_CFG)
+    restored = artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+    after = recursive_forecast(history, restored.to_spec(), horizon=int(_CFG.ml["horizon"]), cfg=_CFG)
+
+    assert after.dates == before.dates
+    assert after.values == pytest.approx(before.values, rel=0, abs=1e-12)

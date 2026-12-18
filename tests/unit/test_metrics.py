@@ -26,7 +26,7 @@ def test_t10_manual_metrics_and_mape_exclusion_at_epsilon():
     assert result["n_mape"] == 1
 
 
-def test_t10_diff_lag1_metric_uses_reconstructed_rupiah_price():
+def test_k13_diff_lag1_metric_uses_reconstructed_rupiah_price():
     class DeltaModel:
         def predict(self, X):
             return [5.0]
