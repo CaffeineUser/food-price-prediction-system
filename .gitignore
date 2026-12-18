@@ -36,3 +36,7 @@ venv/
 # Derived final-evaluation report (local academic data; not for redistribution)
 reports/evaluation_report.md
 reports/figures/
+
+# Synthetic inference fixtures are safe test inputs; keep production model ignores intact.
+!tests/fixtures/models/
+!tests/fixtures/models/**

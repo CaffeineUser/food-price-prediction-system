@@ -921,63 +921,75 @@ JALUR PARALEL:
 
 ## E7 — Backend inferensi
 
-### T7.1 — Fixture artefak mini dan riwayat fixture
-- [ ] **T7.1** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T6.4 | **Paralel:** Ya (dengan P5, P6)
-- **Tujuan:** Mengembangkan P7–P8 tanpa menunggu model final (S-7).
-- **Langkah:** Buat artefak mini (RF kecil pada deret sintetis) via `save_bundle`, `prices_long_clean.csv` kecil, dan varian rusak (hilang, hash tak cocok, metadata tak lengkap, `series_id` salah, riwayat lebih lama dari `data_end`).
+### T7.1 - Fixture artefak mini dan riwayat fixture
+- [x] **T7.1** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T6.4 | **Paralel:** Ya (dengan P5, P6)
+- **Tujuan:** Mengembangkan P7-P8 tanpa menunggu model final (S-7).
+- **Langkah:** Buat artefak Random Forest mini pada data sintetis melalui `save_bundle`, CSV Layer 1 sintetis, dan varian fixture untuk kondisi gagal inferensi.
 - **Target:** `tests/fixtures/models/`, `tests/fixtures/prices_long_clean.csv`
-- **Output:** Set fixture inferensi.
+- **Output:** Fixture inferensi valid, varian gagal, dan manifest skenario.
 - **DoD:**
-  - [ ] Fixture mencakup satu kasus per kondisi gagal F-13
+  - [x] Fixture memetakan satu kasus untuk setiap kondisi gagal F-13 (AC-F13.1-F13.8); kondisi exception tak terduga dan clear-on-error dicatat sebagai setup injeksi untuk tes layanan.
+- **Implementasi:** `tests/fixtures/build_inference_fixtures.py` membangun bundle sintetis yang tervalidasi oleh `artifacts.save_bundle`, enam CSV sejarah sintetis, serta model valid, missing, hash mismatch, metadata tidak lengkap, `series_id` mismatch, dan `feature_names` mismatch. `inference_scenarios.json` memetakan F-13.1-F13.8, termasuk jam referensi tetap untuk kasus stale dan setup injeksi bagi kondisi yang tidak dapat direpresentasikan sebagai berkas. Seluruh metrik nol dalam metadata fixture adalah placeholder skema, bukan klaim performa. Aturan `.gitignore` mengecualikan hanya lokasi fixture sintetis dari pola artefak model.
+- **Verifikasi:** `.venv` `python -m tests.fixtures.build_inference_fixtures` selesai melalui `artifacts.save_bundle`; `.venv` `python -m pytest tests/unit/test_inference_fixtures.py -q -p no:cacheprovider --basetemp=.pytest-t71-fixtures`: 7 passed. `git diff --check` berhasil.
 
-### T7.2 — `history.py`
-- [ ] **T7.2** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.1, T2.13 | **Paralel:** Ya (dengan T7.3)
-- **Tujuan:** Pembaca riwayat read-only untuk inferensi (architecture §3.3).
-- **Langkah:** Baca `prices_long_clean.csv` per `series_id`; bentuk `pd.Series` harian kontinu sampai `T` (tanggal valid terakhir: `observed` atau `imputed_ffill`); kembalikan `unit`, `source_name`, `retrieved_at`, `data_spec_version`; cache `(path, mtime)`; tidak menulis dan tidak memanggil `preprocessing`.
-- **Target:** `src/history.py`
-- **Output:** `load_history(series_id)`.
+### T7.2 - `history.py`
+- [x] **T7.2** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.1, T2.13 | **Paralel:** Ya (dengan T7.3)
+- **Tujuan:** Pembaca riwayat read-only untuk inferensi (architecture section 3.3).
+- **Langkah:** Baca `prices_long_clean.csv` per `series_id`; bentuk `pd.Series` harian kontinu sampai tanggal valid terakhir (`observed` atau `imputed_ffill`); kembalikan `unit`, `source_name`, `retrieved_at`, dan `data_spec_version` dari Config aktif; cache berdasarkan `(path, mtime)`; tidak menulis dan tidak memanggil preprocessing.
+- **Target:** `src/history.py`, `tests/unit/test_history.py`
+- **Output:** `load_history(series_id)` dan metadata sumber untuk lapisan layanan.
 - **DoD:**
-  - [ ] File hilang/tak terbaca → `HistoryNotFoundError` (E-DATA-001)
-  - [ ] Berkas yang berubah terbaca ulang tanpa restart
+  - [x] File hilang/tak terbaca -> `HistoryNotFoundError` (E-DATA-001)
+  - [x] Berkas yang berubah terbaca ulang tanpa restart
+- **Implementasi:** `HistoryData` membawa seri kontinu dan metadata. Pembaca memakai path konfigurasi, memilih hanya satu seri, mempertahankan NaN pada celah, memotong baris sesudah tanggal valid terakhir, dan tidak memperbaiki/menulis CSV. Cache satu tabel berdasarkan path absolut dan `st_mtime_ns`; perubahan file otomatis memaksa pembacaan ulang. Sesuai keputusan pemilik di `data/DECISIONS.md`, versi yang dikembalikan berasal dari Config aktif karena skema CSV tidak menyimpannya; ini bukan bukti versi saat CSV dibuat.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_history.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t72-history`: 8 passed. `python -m py_compile src/history.py tests/unit/test_history.py` dan `git diff --check` berhasil.
 
 ### T7.3 — `registry.py`
-- [ ] **T7.3** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.1 | **Paralel:** Ya (dengan T7.2)
+- [x] **T7.3** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.1 | **Paralel:** Ya (dengan T7.2)
 - **Tujuan:** Daftar pilihan UI yang hanya berisi seri valid (AC-F08.1–08.3).
 - **Langkah:** Pindai `models/` (abaikan `archive/`), baca sidecar, validasi tiap artefak (fail-fast) dan simpan hasil di `ModelStore`; alasan penolakan ke log; sediakan `commodities()`, `regions(commodity)`, `resolve(commodity, region) -> series_id` (jalur tak pernah disusun dari input pengguna).
 - **Target:** `src/registry.py`
 - **Output:** Registry seri valid.
 - **DoD:**
-  - [ ] Artefak tak valid dikecualikan dan dicatat, bukan menghentikan aplikasi
-  - [ ] Pilihan tak dikenal → `InvalidSelectionError`
+  - [x] Artefak tak valid dikecualikan dan dicatat, bukan menghentikan aplikasi
+  - [x] Pilihan tak dikenal → `InvalidSelectionError`
+- **Implementasi:** `registry.scan()` hanya menemukan bundle root-level `model_*.joblib`, memvalidasi bundle dan sidecar melalui `load_bundle`, serta menyimpan bundle valid dalam `ModelStore` read-only. Artefak gagal dicatat sebagai WARN dan pemindaian berlanjut; folder `archive/` tidak dipindai. `commodities()`, `regions()`, dan `resolve()` memakai ID metadata/indeks memori, sehingga input pilihan tidak pernah menjadi path.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_registry.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t73-registry`: 6 passed. `python -m py_compile src/registry.py tests/unit/test_registry.py` dan `git diff --check` berhasil.
 
 ### T7.4 — `service.predict` bagian 1: validasi, muat, kecocokan
-- [ ] **T7.4** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.2, T7.3 | **Paralel:** Tidak
+- [x] **T7.4** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.2, T7.3 | **Paralel:** Tidak
 - **Tujuan:** Langkah 1–6 architecture §6.2.
 - **Langkah:** Validasi pilihan ulang di Python (E-SEL-001/002); `resolve` → `series_id`; muat riwayat dan bundle (cache `ModelStore`); cek kecocokan `metadata.series_id`, `unit`, `feature_names` = `FEATURE_NAMES`, `T ≥ data_end` (E-ART-004/005), `data_spec_version`; `Clock` dapat disuntik (zona `Asia/Jakarta`).
 - **Target:** `src/service.py`
 - **Output:** Alur validasi sampai kecocokan.
 - **DoD:**
-  - [ ] Tidak mengimpor `gradio`/`presentation`/`train`/`preprocessing` (DR-01)
-  - [ ] Tidak ada jalur menuju `fit`
+  - [x] Tidak mengimpor `gradio`/`presentation`/`train`/`preprocessing` (DR-01)
+  - [x] Tidak ada jalur menuju `fit`
+- **Implementasi:** `service.prepare_prediction()` memvalidasi ulang pilihan melalui `ModelStore`, mengambil riwayat melalui `history.load_history` dan bundle tervalidasi dari cache `ModelStore`, lalu memeriksa `series_id`, satuan, urutan `FEATURE_NAMES`, `data_spec_version`, serta `data_end <= T`. Ketidakcocokan menghasilkan `ArtifactMismatchError` E-ART-004/005. `PredictionContext` menyimpan konteks tervalidasi dan tanggal hari ini dari `Clock` yang dapat diinjeksi dan dinormalisasi ke zona waktu konfigurasi. Fungsi ini menyiapkan tahap awal; forecasting dan konversi ke `PredictionOutcome` berada di T7.5.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_service.py tests/unit/test_registry.py tests/unit/test_history.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t74-service`: 21 passed. `python -m py_compile src/service.py tests/unit/test_service.py` dan `git diff --check` berhasil.
 
 ### T7.5 — `service.predict` bagian 2: staleness, forecast, pagar, peringatan, respons
-- [ ] **T7.5** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.4, T6.4 | **Paralel:** Tidak
+- [x] **T7.5** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.4, T6.4 | **Paralel:** Tidak
 - **Tujuan:** Langkah 7–12 architecture §6.2 dan konversi eksepsi.
 - **Langkah:** Kecukupan riwayat; staleness (peringatan 8–30 hari `W-STALE`, tolak > 30 `E-DATA-003`; ambang dari `Config`, OD-05); `recursive_forecast(history.loc[:T], spec)`; pagar (≤ 0 → `E-FOR-001`; lonjakan → `W-JUMP`; luar rentang → `W-OUT-OF-RANGE`); peringatan metadata (`W-NOT-BEAT-NAIVE`, `W-LIB-VERSION`, `W-MODEL-OLDER-THAN-DATA`); susun `PredictionResponse` (ringkasan, 7 estimasi, jendela grafik, info dari metadata, metrik per horizon, peringatan); semua eksepsi → `ErrorInfo`, tak terduga → `E-UNEXPECTED` + `incident_id` + traceback ke log; `service.predict` tidak pernah melempar ke pemanggil.
 - **Target:** `src/service.py`
 - **Output:** `service.predict(commodity, region) -> PredictionOutcome`.
 - **DoD:**
-  - [ ] Nilai estimasi tidak diubah atau dipotong; hanya ditandai
-  - [ ] Pesan pengguna tanpa jalur berkas atau stack trace
+  - [x] Nilai estimasi tidak diubah atau dipotong; hanya ditandai
+  - [x] Pesan pengguna tanpa jalur berkas atau stack trace
+- **Implementasi:** `service.predict()` kini mengembalikan `PredictionOutcome` untuk sukses, galat terduga, maupun galat tak terduga. Pemeriksaan umur mengikuti OD-05 dan Config (>7–30 hari peringatan, >30 hari ditolak); forecasting tetap memakai `recursive_forecast`; output nonpositif ditolak, sedangkan flag lonjakan/rentang menambah peringatan tanpa mengubah nilai. Respons menyertakan jendela riwayat, metadata, metrik per horizon, dan peringatan metadata. Galat tak terduga mendapat ID insiden dan traceback hanya ke log. Registry default di-cache sekali per hash konfigurasi; injeksi store, clock, dan pembaca riwayat tersedia untuk pengujian.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_service.py tests/unit/test_artifacts_save.py tests/unit/test_forecasting.py tests/unit/test_forecasting_t25.py tests/unit/test_registry.py tests/unit/test_history.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t75-service`: 63 passed. `py_compile` dan `git diff --check` berhasil.
 
 ### T7.6 — Tes kondisi gagal dan keamanan (TA-06, TA-08, TA-09, TA-10, TA-12, T14, T15)
-- [ ] **T7.6** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.5 | **Paralel:** Tidak
+- [x] **T7.6** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T7.5 | **Paralel:** Tidak
 - **Tujuan:** Penanganan error menyeluruh (NFR-TST-003).
 - **Langkah:** TA-06: berkas hilang, data < 30 hari, data usang 8 dan 31 hari, NaN di jendela, artefak tak cocok, artefak hilang/rusak, eksepsi tak terduga; TA-08: pesan tanpa `/`, `\`, `Traceback`, `.py`; TA-09: path traversal pada `registry`/`service`; TA-10: nilai info = metadata; TA-12: determinisme; T14, T15 pada tingkat service (nilai ≤ 0 ditolak).
 - **Target:** `tests/integration/test_service_failures.py`, `tests/unit/test_service_security.py`
 - **Output:** Tes lulus.
 - **DoD:**
-  - [ ] Setiap AC-F13.1–13.7 memiliki tes yang lulus
+  - [x] Setiap AC-F13.1–13.7 memiliki tes yang lulus
+- **Implementasi:** Tambahkan tes integrasi F13.1–F13.7 untuk data hilang/kurang/usang/bercelah, riwayat sebelum `data_end`, model mismatch, registry tanpa artefak valid, dan exception tak terduga. Tes unit keamanan membuktikan path traversal ditolak sebelum akses history, model info sama dengan metadata, hasil deterministik, serta estimasi nol/negatif/non-finite tidak menghasilkan respons. Pesan error diperiksa agar tidak membocorkan path atau traceback. Sesuai keputusan pemilik pada `data/DECISIONS.md`, mismatch fitur menghasilkan E-ART-004; loader menguji error artefak hilang/rusak, sedangkan service mengembalikan E-SEL-002 saat seri tidak masuk registry valid.
+- **Verifikasi:** `.venv` `python -m pytest tests/integration/test_service_failures.py tests/unit/test_service_security.py tests/unit/test_inference_fixtures.py tests/unit/test_service.py tests/unit/test_registry.py -q -p no:cacheprovider --basetemp=.pytest-t76-service`: 43 passed. `py_compile` untuk tes dan generator fixture serta `git diff --check` berhasil.
 
 ### T7.7 — Tes arsitektur inferensi (TA-01–TA-05)
 - [ ] **T7.7** | **Prioritas:** High | **Estimasi:** 1,5 jam | **Dependensi:** T7.5 | **Paralel:** Ya (dengan T7.6)
@@ -987,6 +999,8 @@ JALUR PARALEL:
 - **Output:** Tes lulus.
 - **DoD:**
   - [ ] TA-01–TA-05 lulus
+- **Implementasi (parsial):** TA-01/02 diperluas untuk seluruh modul online dan pemanggilan service/evaluator ke `forecasting.recursive_forecast` yang sama; TA-03 membandingkan keluaran service dan rolling-origin pada origin yang sama; TA-04 mematikan `fit` lalu menjalankan prediksi; TA-05 memeriksa jalur service dalam direktori proyek read-only dengan log di `logs/`; serta Random Forest membuktikan prediksi identik setelah `n_jobs` diubah ke nilai konfigurasi. `app.py` belum dibuat (task T8.6), sehingga jaminan hanya-log untuk handler aplikasi belum dapat diverifikasi. T7.7 dan DoD tetap belum dicentang sampai aplikasi tersedia.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_import_boundaries.py tests/unit/test_single_implementation.py tests/integration/test_equivalence.py tests/unit/test_inference_architecture.py tests/unit/test_service.py -q -p no:cacheprovider --basetemp=.pytest-t77-architecture`: 23 passed. Pemeriksaan TA-05 di sini mencakup jalur service saja, bukan `app.py`.
 
 ### T7.8 — Validasi fase P7
 - [ ] **T7.8** | **Prioritas:** High | **Estimasi:** 0,5 jam | **Dependensi:** T7.6, T7.7 | **Paralel:** Tidak

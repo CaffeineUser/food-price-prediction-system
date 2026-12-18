@@ -690,3 +690,15 @@ Keputusan ini **secara eksplisit menggantikan** usulan artefak `refit_scope="all
 ### T6.6 - visualisasi laporan dan batas evaluasi satu kali (2026-12-18)
 
 Atas keputusan pemilik proyek, batas evaluasi akhir T6.1 tetap berlaku: laporan T6.6 hanya memakai keluaran evaluasi yang sudah tersimpan dan tidak membaca ulang target uji atau menjalankan evaluator untuk merekonstruksi prediksi per origin. Karena T6.1 hanya menyimpan metrik agregat, grafik aktual-vs-prediksi H1/H7 serta contoh forecast pada kuartil MAE dinyatakan tidak tersedia. Grafik MAE per horizon tetap dibuat dari CSV metrik T6.1. Keputusan ini berlaku untuk T6.6 dan mempertahankan protokol evaluasi satu kali yang ditetapkan di `docs/task-breakdown.md` T6.1; tidak mengganti kontrak T6.1.
+
+
+### T7.2 - sumber `data_spec_version` pada pembacaan riwayat (2026-12-18)
+
+Atas instruksi pemilik proyek untuk mengikuti rekomendasi perubahan terkecil, `history.load_history` mengambil `data_spec_version` dari `Config` aktif. Skema Lapisan 1 pada `docs/data-specification.md` section 4.2 dan `src/train.py:LAYER1_COLUMNS` tidak menyimpan versi pembentukan CSV. Keputusan ini secara eksplisit menggantikan proposal `docs/architecture.md` section 7.3 dan 9.6 bahwa versi pada Lapisan 1 dibandingkan dengan metadata model: inferensi membandingkan versi kontrak aktif yang dikembalikan `history` dengan metadata artefak, dan tidak menyatakan bahwa versi pembuatan CSV dapat dibuktikan dari berkas itu sendiri. Skema Lapisan 1 tidak berubah.
+
+
+### T7.6 - kontrak tes artifact invalid dan mismatch fitur (2026-12-18)
+
+Atas keputusan pemilik proyek, mismatch `feature_names` saat service membandingkan bundle yang berhasil dimuat dengan `FEATURE_NAMES` menghasilkan E-ART-004 sesuai tabel error `docs/architecture.md` section 10.3; keputusan ini secara eksplisit menggantikan ekspektasi E-ART-005 untuk skenario feature mismatch di `tests/fixtures/inference_scenarios.json`.
+
+Artefak hilang/rusak tetap diuji pada `artifacts.load_bundle` dengan E-ART-001/E-ART-002. Pada service, `registry` hanya mendaftarkan bundle valid; permintaan untuk seri yang tidak terdaftar ditolak sebagai E-SEL-002 sebelum artifact lookup. Tes service memverifikasi perilaku registry tersebut, bukan mengharapkan error loader yang tidak dapat dicapai melalui registry yang sudah dipindai. Ini mempertahankan kontrak pilihan valid-only pada `docs/architecture.md` sections 3.3 dan 6.2 serta T7.3.

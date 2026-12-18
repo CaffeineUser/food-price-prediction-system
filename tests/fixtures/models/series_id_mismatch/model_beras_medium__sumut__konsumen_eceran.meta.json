@@ -1,0 +1,15 @@
+{
+  "algorithm": "RandomForest",
+  "beats_naive": true,
+  "bundle_format_version": 1,
+  "commodity_id": "telur_ayam_ras",
+  "data_end": "2026-11-01",
+  "joblib_sha256": "743a45b4bd372dbec811fa097402d2b334164be11b2073c45b02e9b4c373a2f2",
+  "joblib_size_bytes": 194017,
+  "model_version": "v0.0.1",
+  "price_level": "konsumen_eceran",
+  "region_id": "sumut",
+  "series_id": "telur_ayam_ras__sumut__konsumen_eceran",
+  "trained_at": "2026-11-02T00:00:00+07:00",
+  "unit": "kg"
+}
