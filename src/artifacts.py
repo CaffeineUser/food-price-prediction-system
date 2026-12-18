@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -18,9 +20,15 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 
 from src.config import Config, PROJECT_ROOT, load_config
-from src.errors import ArtifactMetadataError
+from src.errors import (
+    ArtifactCorruptError,
+    ArtifactMetadataError,
+    ArtifactMissingError,
+    ArtifactMismatchError,
+)
 from src.feature_engineering import FEATURE_NAMES
 from src.forecasting import recursive_forecast
 from src.schemas import ModelBundle
@@ -45,6 +53,40 @@ _REQUIRED_METADATA = frozenset({
     "baseline_naive_metrics", "data_spec_version", "ml_spec_version", "min_history_days",
     "max_staleness_days", "config_hash",
 })
+
+
+class FrozenEstimator:
+    """Inference-only facade that exposes prediction without estimator training methods."""
+
+    __slots__ = ("__estimator",)
+
+    def __init__(self, estimator: Any) -> None:
+        if not callable(getattr(estimator, "predict", None)):
+            raise ArtifactMetadataError(log_detail="artifact estimator tidak menyediakan predict")
+        object.__setattr__(self, "_FrozenEstimator__estimator", estimator)
+
+    def predict(self, features):
+        return self.__estimator.predict(features)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("FrozenEstimator bersifat read-only")
+
+
+def _library_versions() -> dict[str, str]:
+    return {
+        "python": platform.python_version(), "sklearn": str(sklearn.__version__),
+        "pandas": str(pd.__version__), "numpy": str(np.__version__), "joblib": str(joblib.__version__),
+    }
+
+
+def _resolved_inside(path: Path, root: Path) -> Path:
+    """Resolve an artifact path and reject symlinks that escape the configured models root."""
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ArtifactMismatchError("E-ART-004", log_detail="artifact path resolves outside models_dir") from exc
+    return resolved
 
 
 def _invalid(detail: str) -> None:
@@ -204,6 +246,103 @@ def validate_metadata(metadata: Mapping[str, Any], cfg: Config | None = None) ->
     except ValueError as exc:
         raise ArtifactMetadataError(log_detail=str(exc)) from exc
     del trained_at
+
+
+def load_bundle(series_id: str, models_dir: str | Path | None = None, *, cfg: Config | None = None,
+                logger: logging.Logger | None = None) -> ModelBundle:
+    """Load a verified bundle using only a validated series ID and configured models directory.
+
+    The caller supplies a domain identifier, never an artifact filename or arbitrary artifact path.
+    A custom ``models_dir`` is intended for internal configuration and isolated tests.
+    """
+    if not isinstance(series_id, str) or not _SID_RE.fullmatch(series_id):
+        raise ArtifactMismatchError("E-ART-004", log_detail="invalid series_id for artifact lookup")
+    config = cfg or load_config()
+    configured_dir = models_dir if models_dir is not None else config.app["paths"]["models_dir"]
+    try:
+        root = Path(configured_dir).expanduser()
+        if not root.is_absolute():
+            root = PROJECT_ROOT / root
+        root = root.resolve()
+        artifact = _resolved_inside(root / f"model_{series_id}.joblib", root)
+        sidecar_path = _resolved_inside(root / f"model_{series_id}.meta.json", root)
+    except ArtifactMismatchError:
+        raise
+    except (OSError, TypeError, ValueError) as exc:
+        raise ArtifactMismatchError("E-ART-004", log_detail=f"invalid models directory: {exc}") from exc
+
+    if not artifact.is_file():
+        raise ArtifactMissingError(log_detail=f"model_{series_id}.joblib is missing")
+    if not sidecar_path.is_file():
+        raise ArtifactCorruptError(log_detail=f"model_{series_id}.meta.json is missing")
+
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ArtifactCorruptError(log_detail=f"sidecar JSON is unreadable: {exc}") from exc
+    required_sidecar = {*_SIDECAR_FIELDS, "joblib_sha256", "joblib_size_bytes", "bundle_format_version"}
+    if not isinstance(sidecar, dict) or not required_sidecar.issubset(sidecar):
+        raise ArtifactCorruptError(log_detail="sidecar is missing required fields")
+    expected_hash = sidecar["joblib_sha256"]
+    expected_size = sidecar["joblib_size_bytes"]
+    if (not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash)
+            or not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 1):
+        raise ArtifactCorruptError(log_detail="sidecar checksum or size has an invalid type")
+    try:
+        actual_size = artifact.stat().st_size
+        actual_hash = _sha256(artifact)
+    except OSError as exc:
+        raise ArtifactCorruptError(log_detail=f"artifact cannot be read: {exc}") from exc
+    if actual_size != expected_size or actual_hash != expected_hash:
+        raise ArtifactCorruptError(log_detail="artifact size or SHA-256 does not match sidecar")
+
+    try:
+        payload = joblib.load(artifact)
+    except Exception as exc:
+        raise ArtifactCorruptError(log_detail=f"joblib payload cannot be loaded: {exc}") from exc
+    if (not isinstance(payload, dict)
+            or not {"bundle_format_version", "model", "metadata"}.issubset(payload)
+            or not isinstance(payload["metadata"], Mapping)):
+        raise ArtifactCorruptError(log_detail="joblib payload does not follow the bundle schema")
+    format_version = payload["bundle_format_version"]
+    if (not isinstance(format_version, int) or isinstance(format_version, bool)
+            or format_version != BUNDLE_FORMAT_VERSION):
+        raise ArtifactMetadataError(log_detail=f"unsupported bundle_format_version={format_version!r}")
+    if sidecar["bundle_format_version"] != format_version:
+        raise ArtifactMismatchError("E-ART-005", log_detail="bundle format version differs between payload and sidecar")
+
+    metadata = payload["metadata"]
+    validate_metadata(metadata, config)
+    if metadata["series_id"] != series_id:
+        raise ArtifactMismatchError("E-ART-004", log_detail="metadata.series_id differs from requested series")
+    sidecar_mismatches = [key for key in _SIDECAR_FIELDS if sidecar[key] != metadata[key]]
+    if sidecar_mismatches:
+        raise ArtifactMismatchError("E-ART-005",
+                                    log_detail=f"sidecar metadata differs from bundle: {sidecar_mismatches}")
+
+    recorded_versions = metadata["library_versions"]
+    current_versions = _library_versions()
+    changed_versions = {key: (recorded_versions[key], current_versions[key])
+                        for key in current_versions if recorded_versions[key] != current_versions[key]}
+    if changed_versions:
+        (logger or logging.getLogger(__name__)).warning(
+            "W-LIB-VERSION model library versions differ from runtime: %s", changed_versions)
+
+    model = payload["model"]
+    if metadata["algorithm"] in {"RandomForest", "RandomForestRegressor"}:
+        try:
+            model.set_params(n_jobs=int(config.app["runtime"]["rf_predict_n_jobs"]))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ArtifactMetadataError(log_detail=f"Random Forest estimator lacks configured n_jobs: {exc}") from exc
+    try:
+        # Validate full metadata to spec before wrapping so loader returns only an inference-ready bundle.
+        ModelBundle(model=model, metadata=metadata, bundle_format_version=format_version).to_spec()
+        frozen = FrozenEstimator(model)
+        return ModelBundle(model=frozen, metadata=metadata, bundle_format_version=format_version)
+    except ArtifactMetadataError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise ArtifactMetadataError(log_detail=f"bundle cannot be converted to ForecastSpec: {exc}") from exc
 
 
 def _plain(value: Any) -> Any:

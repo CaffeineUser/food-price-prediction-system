@@ -7,10 +7,12 @@ from datetime import datetime, timezone
 import pandas as pd
 import pytest
 from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
 
 import src.artifacts as artifacts
 from src.config import load_config
-from src.errors import ArtifactMetadataError
+from src.errors import (ArtifactCorruptError, ArtifactMetadataError, ArtifactMissingError,
+                        ArtifactMismatchError)
 from src.schemas import ModelBundle
 
 
@@ -167,3 +169,72 @@ def test_archive_failure_rolls_back_active_pair_and_partial_archive(tmp_path, mo
     assert not list((tmp_path / "archive").glob("*"))
     assert not list(tmp_path.glob(".tmp_*"))
     assert not list(tmp_path.glob(".save_lock_*"))
+
+
+def test_load_bundle_returns_inference_only_model_bundle(tmp_path):
+    path = artifacts.save_bundle(_bundle(), tmp_path, _history(), cfg=_CFG)
+
+    loaded = artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+
+    assert isinstance(loaded, ModelBundle)
+    assert isinstance(loaded.model, artifacts.FrozenEstimator)
+    assert callable(loaded.model.predict)
+    assert not hasattr(loaded.model, "fit")
+    assert loaded.to_spec().estimator.predict(pd.DataFrame({"lag_1": [125.0]}))[0] == pytest.approx(125.0)
+    with pytest.raises(AttributeError):
+        loaded.model.extra = True
+    assert path.exists()
+
+
+def test_load_bundle_uses_series_id_only_and_types_missing_or_invalid_requests(tmp_path):
+    with pytest.raises(ArtifactMissingError) as missing:
+        artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+    assert missing.value.code == "E-ART-001"
+
+    with pytest.raises(ArtifactMismatchError) as invalid:
+        artifacts.load_bundle("../outside", tmp_path, cfg=_CFG)
+    assert invalid.value.code == "E-ART-004"
+
+    with pytest.raises(ArtifactMismatchError) as escaped:
+        artifacts._resolved_inside(tmp_path.parent / "outside.joblib", tmp_path)
+    assert escaped.value.code == "E-ART-004"
+
+
+def test_load_bundle_rejects_hash_mismatch_and_sidecar_metadata_mismatch(tmp_path):
+    path = artifacts.save_bundle(_bundle(), tmp_path, _history(), cfg=_CFG)
+    path.write_bytes(path.read_bytes() + b"tamper")
+    with pytest.raises(ArtifactCorruptError) as corrupt:
+        artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+    assert corrupt.value.code == "E-ART-002"
+
+    artifacts.save_bundle(_bundle(), tmp_path, _history(), cfg=_CFG)
+    sidecar_path = path.with_suffix(".meta.json")
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["model_version"] = "v9.9.9"
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+    with pytest.raises(ArtifactMismatchError) as mismatch:
+        artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+    assert mismatch.value.code == "E-ART-005"
+
+
+def test_load_bundle_warns_on_library_version_difference(tmp_path, monkeypatch, caplog):
+    artifacts.save_bundle(_bundle(), tmp_path, _history(), cfg=_CFG)
+    monkeypatch.setattr(artifacts, "_library_versions", lambda: {"python": "other", "sklearn": "1.0",
+                                                                  "pandas": "1.0", "numpy": "1.0",
+                                                                  "joblib": "1.0"})
+
+    artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+
+    assert "W-LIB-VERSION" in caplog.text
+
+
+def test_load_bundle_applies_configured_single_worker_to_random_forest(tmp_path):
+    model = RandomForestRegressor(n_estimators=2, n_jobs=-1, random_state=int(_CFG.ml["seed"]))
+    model.fit(pd.DataFrame({"lag_1": [100.0, 150.0, 200.0]}), [100.0, 150.0, 200.0])
+    bundle = ModelBundle(model=model, metadata=_metadata(algorithm="RandomForest",
+                                                        hyperparameters={"n_estimators": 2, "n_jobs": -1}))
+    artifacts.save_bundle(bundle, tmp_path, _history(), cfg=_CFG)
+
+    loaded = artifacts.load_bundle(_SERIES, tmp_path, cfg=_CFG)
+
+    assert loaded.model._FrozenEstimator__estimator.n_jobs == int(_CFG.app["runtime"]["rf_predict_n_jobs"])
