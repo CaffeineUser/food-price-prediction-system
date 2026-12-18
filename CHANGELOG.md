@@ -7,6 +7,27 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T7.7 verifikasi arsitektur inferensi (parsial):** tambah tes kesetaraan service/evaluator, pemakaian satu fungsi forecasting, larangan `fit` online, efek tulis service yang dibatasi ke log, dan kesetaraan prediksi Random Forest pada `n_jobs` konfigurasi. 23 tes terarah lulus. Verifikasi hanya-log untuk handler `app.py` menunggu T8.6 karena aplikasi belum tersedia; T7.7 tetap terbuka.
+
+### 2026-12-18
+- **T7.6 tes kegagalan dan keamanan inferensi:** tambahkan tes integrasi AC-F13.1–13.7 dan unit TA-08/09/10/12 serta T14/T15. Uji menggunakan fixture sintetis; manifest kini membedakan error loader artefak dari penolakan service oleh registry. Keputusan kode mismatch fitur dan perilaku artifact invalid dicatat di `data/DECISIONS.md`. Verifikasi: 43 tes lulus.
+
+### 2026-12-18
+- **T7.5 layanan inferensi:** lengkapi `service.predict` dengan pemeriksaan staleness OD-05, forecasting rekursif bersama, pagar output, peringatan, dan `PredictionResponse`. Nilai positif di luar rentang/berlonjakan dipertahankan dan diberi flag; error tak terduga dikembalikan sebagai `E-UNEXPECTED` dengan ID insiden, sementara traceback hanya dicatat ke log. Verifikasi terarah: 63 tes lulus.
+
+### 2026-12-18
+- **T7.4 validasi awal inferensi:** tambahkan `service.prepare_prediction` untuk validasi pilihan terhadap registry, pemakaian bundle cache, pemuatan riwayat, pemeriksaan kesesuaian metadata model-data, dan penyediaan tanggal lokal melalui clock yang dapat diinjeksi. Jalur service tetap terpisah dari UI/training dan bundle inferensi tidak membuka API `fit`. Verifikasi terarah: 21 tes lulus.
+
+### 2026-12-18
+- **T7.3 registry artefak inferensi:** pindai bundle model root-level, validasi melalui loader artefak, dan simpan hanya bundle yang lolos di `ModelStore`. Bundle invalid dicatat lalu dilewati, direktori arsip diabaikan, dan pilihan UI dipetakan dari indeks memori tanpa membangun path dari input pengguna. Verifikasi terarah: 6 tes lulus.
+
+### 2026-12-18
+- **T7.2 pembaca riwayat inferensi:** tambahkan `history.load_history` dengan cache lokal berbasis path/mtime, pembentukan seri harian read-only, pemeliharaan gap sebagai NaN, pemotongan sampai tanggal valid terakhir, dan metadata sumber. File/seri hilang atau CSV tidak terbaca menghasilkan `HistoryNotFoundError` (E-DATA-001). `data_spec_version` berasal dari Config aktif sesuai keputusan pemilik; skema Layer 1 tidak diubah dan versi asal CSV tidak diklaim.
+
+### 2026-12-18
+- **T7.1 fixture inferensi sintetis:** tambahkan generator yang membuat bundle Random Forest mini melalui `artifacts.save_bundle`, data riwayat Layer 1 sintetis, beberapa varian umur/celah data, serta artefak missing/corrupt/mismatch. Manifest memetakan kondisi AC-F13.1-F13.8 dan mencatat setup injeksi untuk exception tak terduga dan clear-on-error. Validasi fixture: 7 tes lulus. Tidak memakai atau mengubah data/model produksi.
+
+### 2026-12-18
 - **T6.8 penutupan P6:** verifikasi checklist keluar terhadap run uji T6.1, laporan evaluasi, dan tiga bundle final yang berhasil dimuat serta lolos validasi metadata/hash. Metrik 1.728 baris mencakup seluruh kandidat, seri, horizon/agregat, dan sensitivitas. Bukti load/round-trip ditautkan ke T6.5 dan T6.7; pengecualian grafik yang memerlukan prediksi per-origin tetap dinyatakan dalam laporan sesuai keputusan pemilik proyek.
 
 ### 2026-12-18

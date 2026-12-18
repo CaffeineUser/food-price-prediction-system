@@ -1,0 +1,56 @@
+{
+  "reference_clock": "2026-12-18",
+  "valid": {
+    "history": "prices_long_clean.csv",
+    "models_dir": "models/valid"
+  },
+  "AC-F13.1_dataset_missing": {
+    "history": "prices_missing.csv",
+    "expected": "E-DATA-001"
+  },
+  "AC-F13.2_insufficient_history": {
+    "history": "prices_too_short.csv",
+    "expected": "E-DATA-002"
+  },
+  "AC-F13.3_stale_warning_8_days": {
+    "history": "prices_stale_warning.csv",
+    "expected": "W-STALE"
+  },
+  "AC-F13.3_stale_block_31_days": {
+    "history": "prices_stale_block.csv",
+    "expected": "E-DATA-003"
+  },
+  "AC-F13.4_feature_gap": {
+    "history": "prices_feature_gap.csv",
+    "expected": "E-DATA-004"
+  },
+  "AC-F13.5_artifact_mismatch_series": {
+    "models_dir": "models/series_id_mismatch",
+    "loader_expected": "E-ART-004",
+    "service_expected": "E-SEL-002"
+  },
+  "AC-F13.5_artifact_mismatch_features": {
+    "models_dir": "models/feature_names_mismatch",
+    "expected": "E-ART-004"
+  },
+  "AC-F13.5_history_older_than_model": {
+    "history": "prices_older_than_model.csv",
+    "expected": "E-ART-005"
+  },
+  "AC-F13.6_artifact_missing": {
+    "models_dir": "models/missing",
+    "loader_expected": "E-ART-001",
+    "service_expected": "E-SEL-002"
+  },
+  "AC-F13.6_artifact_hash_mismatch": {
+    "models_dir": "models/hash_mismatch",
+    "loader_expected": "E-ART-002",
+    "service_expected": "E-SEL-002"
+  },
+  "AC-F13.7_unexpected_exception": {
+    "setup": "inject an unexpected exception in the service dependency"
+  },
+  "AC-F13.8_clear_previous_outputs": {
+    "setup": "return success, then inject failure and assert cleared outputs"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "algorithm": "RandomForest",
+  "beats_naive": true,
+  "bundle_format_version": 1,
+  "commodity_id": "beras_medium",
+  "data_end": "2026-11-01",
+  "joblib_sha256": "e08d5ac036f3d3e807cdba68032e14fa5a593542de7def1214fe00563d69e455",
+  "joblib_size_bytes": 172415,
+  "model_version": "v0.0.1",
+  "price_level": "konsumen_eceran",
+  "region_id": "sumut",
+  "series_id": "beras_medium__sumut__konsumen_eceran",
+  "trained_at": "2026-11-02T00:00:00+07:00",
+  "unit": "kg"
+}

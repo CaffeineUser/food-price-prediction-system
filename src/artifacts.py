@@ -72,11 +72,17 @@ class FrozenEstimator:
         raise AttributeError("FrozenEstimator bersifat read-only")
 
 
-def _library_versions() -> dict[str, str]:
+def current_library_versions() -> dict[str, str]:
+    """Return the runtime versions used for artifact compatibility warnings."""
     return {
         "python": platform.python_version(), "sklearn": str(sklearn.__version__),
         "pandas": str(pd.__version__), "numpy": str(np.__version__), "joblib": str(joblib.__version__),
     }
+
+
+def _library_versions() -> dict[str, str]:
+    """Backward-compatible internal name used by training and artifact tests."""
+    return current_library_versions()
 
 
 def _resolved_inside(path: Path, root: Path) -> Path:
