@@ -841,14 +841,16 @@ JALUR PARALEL:
 ## E6.2 — Artefak
 
 ### T6.3 — `artifacts.save_bundle`
-- [ ] **T6.3** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T2.13, T0.3 | **Paralel:** Ya (dengan P5)
+- [x] **T6.3** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T2.13, T0.3 | **Paralel:** Ya (dengan P5)
 - **Tujuan:** Penyimpanan artefak atomik dan dapat diverifikasi (F-06).
 - **Langkah:** `validate_metadata` (kunci gabungan data-spec §4.4 + ml-spec §11 + architecture §9.2); `joblib.dump` payload dict (`bundle_format_version`, `model`, `metadata`) ke berkas sementara (`compress=3`); hitung sha256 dan tulis sidecar `.meta.json`; `os.replace` atomik; verifikasi muat ulang di **proses baru** (subprocess) dengan prediksi 7 hari identik; pindahkan versi lama ke `models/archive/`; tambahkan entri `CHANGELOG.md`; gagal di langkah mana pun → hapus berkas sementara, artefak lama utuh.
 - **Target:** `src/artifacts.py`
 - **Output:** `save_bundle`.
 - **DoD:**
-  - [ ] Nama berkas `model_{series_id}.joblib` (hanya `[a-z0-9_]`)
-  - [ ] Tidak ada artefak setengah jadi pada kegagalan simulasi
+  - [x] Nama berkas `model_{series_id}.joblib` (hanya `[a-z0-9_]`)
+  - [x] Tidak ada artefak setengah jadi pada kegagalan simulasi
+- **Implementasi:** `src/artifacts.py` memvalidasi metadata gabungan data-spec/ml-spec dan `ForecastSpec`; menyimpan payload versi 1 dengan kompresi joblib 3, SHA-256, ukuran, serta sidecar registry. Bundle diverifikasi dengan prediksi 7 hari dalam proses Python baru sebelum dipublikasikan. Penggantian bundle lama mengarsipkan pasangan artefak/sidecar dan melakukan rollback bila commit aktif atau arsip gagal.
+- **Verifikasi:** `.venv` `python -m py_compile src/artifacts.py tests/unit/test_artifacts_save.py`; `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t63-artifacts-final2`: 53 passed. `git diff --check` berhasil. Tes mencakup metadata invalid, nama file, muat ulang subprocess, arsip versi sebelumnya, kegagalan sidecar/arsip/verifikasi, pemulihan versi aktif, dan pembersihan file sementara.
 
 ### T6.4 — `artifacts.load_bundle` dan `FrozenEstimator`
 - [ ] **T6.4** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T6.3 | **Paralel:** Ya (dengan P5)
