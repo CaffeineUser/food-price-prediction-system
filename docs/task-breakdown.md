@@ -901,16 +901,17 @@ JALUR PARALEL:
 - **Implementasi:** Perjelas nama tes sesuai ID kriteria; tambahkan tes round-trip yang membandingkan tanggal dan nilai forecast sebelum penyimpanan dengan hasil `load_bundle` setelah saver memverifikasi payload melalui proses Python terpisah. Tes yang sudah ada memeriksa metadata/urutan fitur tidak valid, menolak traversal `series_id`, dan membuktikan kegagalan publikasi sidecar memulihkan artefak lama tanpa file sementara. Tes K13 menegaskan delta `diff_lag1` direkonstruksi menjadi harga sebelum MAE dihitung.
 - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_metrics.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t67-artifact-contract`: 61 passed dalam 157,67 detik.
 
-### T6.8 — Validasi fase P6
-- [ ] **T6.8** | **Prioritas:** Critical | **Estimasi:** 0,25 jam | **Dependensi:** T6.5, T6.6, T6.7 | **Paralel:** Tidak
+### T6.8 - Validasi fase P6
+- [x] **T6.8** | **Prioritas:** Critical | **Estimasi:** 0,25 jam | **Dependensi:** T6.5, T6.6, T6.7 | **Paralel:** Tidak
 - **Tujuan:** Menutup fase dengan bukti.
-- **Langkah:** Verifikasi checklist keluar P6 (implementation-plan §10); perbarui `CHANGELOG.md`.
-- **Target:** `CHANGELOG.md`
-- **Output:** P6 ditutup.
+- **Langkah:** Verifikasi checklist keluar P6 (implementation-plan section 10); perbarui `CHANGELOG.md`.
+- **Target:** `CHANGELOG.md`, checklist keluar P6 di `docs/implementation-plan.md`.
+- **Output:** P6 ditutup dengan verifikasi terdokumentasi.
 - **DoD:**
-  - [ ] Metrik uji akhir semua kandidat tersimpan; klaim performa hanya berdasarkan tabel ini
-  - [ ] Artefak termuat ulang identik (AC-F06.2); metadata lengkap (AC-F06.3)
-  - [ ] Laporan memuat pernyataan vs naive per model dan komoditas
+  - [x] Metrik uji akhir semua kandidat tersimpan; klaim performa hanya berdasarkan tabel ini
+  - [x] Artefak termuat ulang identik (AC-F06.2); metadata lengkap (AC-F06.3)
+  - [x] Laporan memuat pernyataan vs naive per model dan komoditas
+- **Verifikasi:** Audit read-only menemukan 1.728 baris metrik: 3 seri, 32 model per seri, 9 horizon/agregat, dan 2 sensitivitas; run final berstatus completed. Ketiga bundle final dimuat lewat `artifacts.load_bundle` dan validasi metadata/hash berhasil. Bukti kesamaan round-trip proses baru dirujuk dari T6.5/T6.7 (61 tes terarah lulus); laporan perbandingan naive dan keterbatasan tersedia. Checklist keluar P6 di `implementation-plan.md` dan `CHANGELOG.md` diperbarui. Pengecualian dua grafik yang bergantung prediksi per-origin tercatat di keputusan dan laporan T6.6.
 
 ---
 
