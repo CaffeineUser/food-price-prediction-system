@@ -7,7 +7,31 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
-- **T7.7 verifikasi arsitektur inferensi (parsial):** tambah tes kesetaraan service/evaluator, pemakaian satu fungsi forecasting, larangan `fit` online, efek tulis service yang dibatasi ke log, dan kesetaraan prediksi Random Forest pada `n_jobs` konfigurasi. 23 tes terarah lulus. Verifikasi hanya-log untuk handler `app.py` menunggu T8.6 karena aplikasi belum tersedia; T7.7 tetap terbuka.
+- **T7.8 penutupan fase backend inferensi:** seluruh suite bertanda `unit`, `integration`, dan `architecture` lulus (907 passed, 40 deselected). Jalur service mengembalikan hasil dan galat sebagai `PredictionOutcome`; pengukuran TA-13 dengan artefak realistis dijadwalkan pada T9.2.
+
+### 2026-12-18
+- **T7.7 tes arsitektur inferensi:** perluas TA-01/02 agar mencakup `app.py`; verifikasi kesetaraan evaluator-service pada origin yang sama, larangan pemanggilan `fit` saat inferensi, pembatasan tulis ke direktori log, dan prediksi RF identik dengan `n_jobs=1`. Seluruh 10 tes arsitektur terarah lulus.
+
+### 2026-12-18
+- **T8.7 verifikasi UI otomatis:** tambahkan integrasi alur Gradio dengan fixture sintetis untuk UX-AC berstatus O, mencakup seleksi, format hasil, error/clear/recovery, kesetaraan grafik-tabel, performa, dan 100 render grafik tanpa akumulasi figure global. Panel info juga menampilkan tanggal observasi terakhir. 90 tes terarah lulus.
+
+### 2026-12-18
+- **T8.6 aplikasi Gradio:** tambahkan aplikasi satu halaman dengan input pilihan tervalidasi, hasil enam komponen, clear-on-error, panel informasi/metrik/keterbatasan, logging berotasi, dan startup aman tanpa model atau riwayat. Callback prediksi hanya mendelegasikan inferensi ke service dan render ke presentation. 74 tes terarah lulus.
+
+### 2026-12-18
+- **T8.5 metrik evaluasi di UI:** tambahkan tabel MAE/MAPE per horizon dan macro dengan MAE naive, rentang/periode uji, penjelasan istilah, serta catatan refit bila model aplikasi memakai data lebih banyak. Service meneruskan metadata evaluasi terkait; panel metrik tetap kosong saat fitur dinonaktifkan. 70 tes presentasi dan service terarah lulus bersama T8.1–T8.4.
+
+### 2026-12-18
+- **T8.4 informasi model/data:** tambahkan renderer UI-11 berbasis metadata model, tanggal lokal Indonesia, atribusi sumber dari konfigurasi, pembanding naive dalam bahasa awam, catatan versi/peringatan, serta baris imputasi kondisional. Metadata wajib yang hilang ditolak tanpa nilai pengganti. 49 tes presentasi terarah lulus bersama T8.1–T8.3.
+
+### 2026-12-18
+- **T8.3 grafik presentasi:** tambahkan grafik Matplotlib OO dengan backend Agg, jendela riwayat dari konfigurasi, garis aktual dan estimasi yang dibedakan, penanda tanggal data terakhir, format angka/tanggal Indonesia, dan keterangan aksesibilitas. Celah riwayat dipertahankan dan nilai estimasi mengikuti pembulatan tabel. 44 tes presentasi terarah lulus bersama T8.1–T8.2.
+
+### 2026-12-18
+- **T8.2 renderer presentasi:** tambahkan banner estimasi dan peringatan, ringkasan data terakhir, tabel estimasi tujuh hari, daftar keterbatasan bersyarat, pesan galat dari katalog, serta CSS callout berlabel. Renderer tetap bebas Gradio; 37 tes unit terarah lulus bersama T8.1.
+
+### 2026-12-18
+- **T8.1 formatter presentasi:** tambahkan format Rupiah bertitik ribuan, tanggal dengan singkatan bulan Indonesia tetap, persen berkoma satu desimal, dan umur data dalam hari. Semua formatter murni; pembulatan hanya mengubah teks tampilan. Verifikasi: 27 tes terarah lulus.
 
 ### 2026-12-18
 - **T7.6 tes kegagalan dan keamanan inferensi:** tambahkan tes integrasi AC-F13.1–13.7 dan unit TA-08/09/10/12 serta T14/T15. Uji menggunakan fixture sintetis; manifest kini membedakan error loader artefak dari penolakan service oleh registry. Keputusan kode mismatch fitur dan perilaku artifact invalid dicatat di `data/DECISIONS.md`. Verifikasi: 43 tes lulus.

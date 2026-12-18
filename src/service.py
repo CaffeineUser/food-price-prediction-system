@@ -144,6 +144,7 @@ def _response(context: PredictionContext, config: Config) -> PredictionResponse:
         "algorithm", "model_version", "trained_at", "strategy", "horizon", "data_end", "beats_naive",
         "library_versions", "source_name", "source_retrieved_at", "data_start", "commodity_id", "region_id",
         "price_level", "unit", "n_observed", "pct_missing", "n_imputed", "imputation_rule",
+        "baseline_naive_metrics", "eval", "metrics_source", "refit_scope",
     )
     model_info = {key: metadata[key] for key in model_info_keys if key in metadata}
     horizon_metrics = metadata["metrics_test"] if config.app["ui"]["show_horizon_metrics"] else None
@@ -181,3 +182,8 @@ def predict(commodity: str, region: str, *, store: ModelStore | None = None,
         incident_id = uuid4().hex[:6]
         log.exception("prediction_unexpected incident_id=%s", incident_id)
         return PredictionOutcome.refused(ErrorInfo.unexpected(incident_id))
+
+
+def unexpected_error(incident_id: str) -> ErrorInfo:
+    """Create the catalog-backed safe message used when presentation rendering fails."""
+    return ErrorInfo.unexpected(incident_id)

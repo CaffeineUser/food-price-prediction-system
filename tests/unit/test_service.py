@@ -130,6 +130,8 @@ def test_predict_returns_response_with_context_metrics_and_metadata_warnings(sto
     assert response.last_price == history.prices.iloc[-1]
     assert response.horizon_metrics == store.get_bundle(SERIES_ID).metadata["metrics_test"]
     assert response.model_info["algorithm"] == store.get_bundle(SERIES_ID).metadata["algorithm"]
+    for key in ("baseline_naive_metrics", "eval", "metrics_source", "refit_scope"):
+        assert response.model_info[key] == store.get_bundle(SERIES_ID).metadata[key]
     codes = [warning.code for warning in response.warnings]
     assert "W-JUMP" in codes
     assert "W-OUT-OF-RANGE" in codes
