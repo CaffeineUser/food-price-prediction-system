@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T6.4 pemuatan bundle artefak:** tambahkan pemuatan berdasarkan `series_id` dengan verifikasi containment path, sidecar, ukuran, checksum, versi format, dan metadata. Model dikembalikan melalui `FrozenEstimator` untuk membatasi API ke `predict`; Random Forest mengikuti `n_jobs` inference konfigurasi dan perbedaan versi pustaka menghasilkan warning. Tidak ada artefak model produksi yang dimuat atau dibuat.
+
+### 2026-12-18
 - **T6.3 penyimpanan bundle artefak:** tambahkan `validate_metadata` dan `save_bundle` untuk memeriksa kontrak data-spec/ml-spec, menulis payload joblib terkompresi beserta sidecar SHA-256/ukuran, dan mencocokkan prediksi tujuh hari melalui proses baru. Penggantian versi mengarsipkan pasangan artefak dan memulihkan versi aktif jika publikasi gagal. Tidak ada model produksi yang dibuat pada task infrastruktur ini; versi model, tanggal latih, alasan seleksi, serta ringkasan metrik tetap berasal dari metadata model saat bundle dipakai.
 
 ### 2026-12-18

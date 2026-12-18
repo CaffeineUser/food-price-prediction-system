@@ -853,14 +853,16 @@ JALUR PARALEL:
 - **Verifikasi:** `.venv` `python -m py_compile src/artifacts.py tests/unit/test_artifacts_save.py`; `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t63-artifacts-final2`: 53 passed. `git diff --check` berhasil. Tes mencakup metadata invalid, nama file, muat ulang subprocess, arsip versi sebelumnya, kegagalan sidecar/arsip/verifikasi, pemulihan versi aktif, dan pembersihan file sementara.
 
 ### T6.4 — `artifacts.load_bundle` dan `FrozenEstimator`
-- [ ] **T6.4** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T6.3 | **Paralel:** Ya (dengan P5)
+- [x] **T6.4** | **Prioritas:** Critical | **Estimasi:** 1,25 jam | **Dependensi:** T6.3 | **Paralel:** Ya (dengan P5)
 - **Tujuan:** Pemuatan aman untuk inferensi (FR-ART-004/005/007, NFR-SEC-002/003).
 - **Langkah:** Jalur dibangun dari `series_id` tervalidasi + `models_dir` dan diverifikasi `resolve()` tetap di dalam `models/`; cek berkas ada → sha256 dan ukuran cocok sidecar → `joblib.load` (gagal → `ArtifactCorruptError`) → `bundle_format_version` → `validate_metadata` → `series_id` dan `feature_names` cocok → `W-LIB-VERSION` bila versi pustaka beda → bungkus `FrozenEstimator` (hanya `predict`), `n_jobs=1` untuk RF.
 - **Target:** `src/artifacts.py`
 - **Output:** `load_bundle` → `ModelBundle`.
 - **DoD:**
-  - [ ] Tidak pernah menerima jalur/nama berkas dari pengguna
-  - [ ] Setiap kegagalan menghasilkan eksepsi bertipe (E-ART-001…005)
+  - [x] Tidak pernah menerima jalur/nama berkas dari pengguna
+  - [x] Setiap kegagalan menghasilkan eksepsi bertipe (E-ART-001…005)
+- **Implementasi:** `load_bundle` membentuk nama artefak dari `series_id` tervalidasi di direktori model, memastikan hasil `resolve()` tetap di dalam direktori tersebut, lalu memverifikasi sidecar, ukuran, SHA-256, payload, versi format, dan metadata sebelum mengembalikan `ModelBundle`. Estimator dibungkus `FrozenEstimator` yang hanya mengekspos `predict`; Random Forest memakai `n_jobs` runtime dari konfigurasi. Perbedaan versi pustaka mengeluarkan peringatan `W-LIB-VERSION`.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t64-load`: 57 passed dalam 88,15 detik; tes RF `python -m pytest tests/unit/test_artifacts_save.py::test_load_bundle_applies_configured_single_worker_to_random_forest -q -p no:cacheprovider --basetemp=.pytest-t64-rf`: 1 passed dalam 11,29 detik; tes containment path `python -m pytest tests/unit/test_artifacts_save.py::test_load_bundle_uses_series_id_only_and_types_missing_or_invalid_requests -q -p no:cacheprovider --basetemp=.pytest-t64-path`: 1 passed dalam 5,10 detik. `py_compile` dan `git diff --check` berhasil.
 
 ### T6.5 — Latih ulang sesuai kebijakan artefak dan simpan
 - [ ] **T6.5** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T6.1, T6.4, **[KONFIRMASI KK-06]** | **Paralel:** Tidak
