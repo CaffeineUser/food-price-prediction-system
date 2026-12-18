@@ -24,6 +24,7 @@ from joblib import parallel_backend
 
 from src import data_loader
 from src import artifacts as artifact_store
+from src import reporting
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import (
     ArtifactMetadataError,
@@ -2860,6 +2861,16 @@ def stage_artifacts(context: RunContext) -> dict[str, Any]:
             "run_id": final_summary["run_id"], "artifacts": saved}
 
 
+def stage_report(context: RunContext) -> dict[str, Any]:
+    """Build the report from persisted outputs after validating the locked T6.1 gate."""
+    locked = require_final_gate(context)
+    result = reporting.write_evaluation_report(context.project_root, context.processed_dir,
+                                               context.config, locked)
+    context.logger.info("evaluation_report_complete run_id=%s report=%s figures=%s",
+                        result["run_id"], result["report"], result["figures"])
+    return result
+
+
 def _git_lock_metadata(project_root: Path) -> tuple[str | None, bool | None]:
     """Return HEAD and whether the worktree is dirty; absence of Git is supported."""
     try:
@@ -3129,6 +3140,7 @@ def main(argv: list[str] | None = None) -> int:
     final_parser.add_argument("--acknowledge-suspicious", action="store_true",
                               help="continue despite an active validation alarm")
     commands.add_parser("artifacts", help="refit locked winners on train+validation and save model bundles")
+    commands.add_parser("report", help="build the evaluation report from locked persisted outputs")
     all_parser = commands.add_parser("all", help="run offline stages through the Gate 4 lock boundary")
     all_parser.add_argument("--confirm-lock", action="store_true",
                             help="explicitly approve locking selections at the Gate 4 boundary")
@@ -3174,6 +3186,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "artifacts":
             stage_artifacts(context)
+            return 0
+        if args.command == "report":
+            stage_report(context)
             return 0
         if args.command == "all":
             stage_all(context, confirm_lock=args.confirm_lock)
