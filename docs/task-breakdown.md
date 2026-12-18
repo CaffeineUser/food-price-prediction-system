@@ -890,14 +890,16 @@ JALUR PARALEL:
 - **Implementasi:** `train report` memvalidasi lock dan ringkasan/metrik final T6.1, lalu merender data/split, MAE/RMSE/MAPE/ME, `n`/`n_mape`, skill dan kategori vs naive, sensitivitas uji, ablasi E1-E3, bukti K1-K6, serta keterbatasan. Tiga heatmap MAE H1-H7 dibuat dari tabel metrik tersimpan menggunakan Matplotlib Agg. Tidak ada evaluator atau pembacaan ulang target uji. Sesuai keputusan pemilik proyek (lihat `data/DECISIONS.md`), grafik aktual-vs-prediksi H1/H7 dan contoh forecast kuartil tidak tersedia; laporan juga menyebut sensitivitas validasi tidak dapat dibandingkan karena pasangan keluaran sensitivitas tidak tersimpan.
 - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_reporting.py -q -p no:cacheprovider --basetemp=.pytest-t66-report`: 2 passed; `.venv` `python -m src.train report` berhasil menggunakan run T6.1 `20261217T222457003024Z` tanpa evaluasi ulang; `python -m py_compile src/train.py src/reporting.py tests/unit/test_reporting.py` dan `git diff --check` berhasil. Output Markdown dan PNG berada di `reports/` dan diabaikan Git sesuai tata kelola data lokal.
 
-### T6.7 — Tes artefak (T12, T13, TA-09, TA-11, K13)
-- [ ] **T6.7** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T6.4 | **Paralel:** Ya (dengan T6.5)
+### T6.7 - Tes artefak (T12, T13, TA-09, TA-11, K13)
+- [x] **T6.7** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T6.4 | **Paralel:** Ya (dengan T6.5)
 - **Tujuan:** Artefak aman dan konsisten.
-- **Langkah:** T12 (metadata tak lengkap / `feature_names` beda ditolak); T13 (prediksi sebelum simpan = sesudah muat di proses baru); TA-11 (kegagalan di tengah simpan); TA-09 sisi artefak (`series_id` dengan `../` ditolak); K13 (metrik dihitung di Rupiah untuk `diff_lag1`).
-- **Target:** `tests/unit/test_artifacts.py`, `tests/integration/test_artifact_roundtrip.py`
-- **Output:** Tes lulus.
+- **Langkah:** T12 (metadata tak lengkap / `feature_names` berbeda ditolak); T13 (prediksi sebelum simpan cocok dengan prediksi setelah muat dan pemeriksaan proses terpisah); TA-11 (kegagalan saat publikasi pasangan file); TA-09 sisi artefak (`series_id` dengan `../` ditolak); K13 (metrik `diff_lag1` dihitung pada skala harga Rupiah).
+- **Target:** `tests/unit/test_artifacts_save.py`, `tests/unit/test_metrics.py`
+- **Output:** Tes artefak dan metrik lulus.
 - **DoD:**
-  - [ ] T12, T13, TA-09 (artefak), TA-11, K13 lulus
+  - [x] T12, T13, TA-09 (artefak), TA-11, K13 lulus
+- **Implementasi:** Perjelas nama tes sesuai ID kriteria; tambahkan tes round-trip yang membandingkan tanggal dan nilai forecast sebelum penyimpanan dengan hasil `load_bundle` setelah saver memverifikasi payload melalui proses Python terpisah. Tes yang sudah ada memeriksa metadata/urutan fitur tidak valid, menolak traversal `series_id`, dan membuktikan kegagalan publikasi sidecar memulihkan artefak lama tanpa file sementara. Tes K13 menegaskan delta `diff_lag1` direkonstruksi menjadi harga sebelum MAE dihitung.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_metrics.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t67-artifact-contract`: 61 passed dalam 157,67 detik.
 
 ### T6.8 — Validasi fase P6
 - [ ] **T6.8** | **Prioritas:** Critical | **Estimasi:** 0,25 jam | **Dependensi:** T6.5, T6.6, T6.7 | **Paralel:** Tidak

@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T6.7 tes kontrak artefak:** tambahkan pemeriksaan round-trip forecast sebelum/sesudah simpan dan muat, serta beri nama tes berdasarkan T12, T13, TA-09, TA-11, dan K13. Tes membuktikan metadata/fitur tidak valid dan traversal ID ditolak, kegagalan publikasi memulihkan pasangan artefak lama, serta metrik `diff_lag1` tetap pada skala harga Rupiah. Verifikasi terarah: 61 tes lulus.
+
+### 2026-12-18
 - **T6.6 laporan evaluasi:** tambahkan `train report` yang memvalidasi lock T6.1 dan menyusun laporan Markdown dari metrik, split, kualitas, seleksi, dan ablasi tersimpan; ekspor heatmap MAE H1-H7 per seri menggunakan Matplotlib Agg. Grafik aktual-vs-prediksi dan contoh forecast dinyatakan tidak tersedia sesuai keputusan pemilik proyek, tanpa membaca ulang target uji atau mengevaluasi ulang. Laporan dan gambar tetap lokal/diabaikan Git.
 
 ### 2026-12-18
