@@ -878,15 +878,17 @@ JALUR PARALEL:
 
 ## E6.3 — Laporan dan validasi
 
-### T6.6 — `train report`: `evaluation_report.md`
-- [ ] **T6.6** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T6.1 | **Paralel:** Ya (dengan T6.5)
-- **Tujuan:** Laporan evaluasi sesuai ml-spec §15.
-- **Langkah:** Susun 7 unsur: ringkasan data; tabel metrik; perbandingan vs naive; grafik (aktual vs prediksi `h=1` dan `h=7`, MAE per horizon, contoh forecast pada **kuartil MAE**, bukan yang tampak bagus); sensitivitas imputasi; keputusan seleksi K1–K6; keterbatasan (ml-spec §16).
+### T6.6 - `train report`: `evaluation_report.md`
+- [x] **T6.6** | **Prioritas:** High | **Estimasi:** 1,0 jam | **Dependensi:** T6.1 | **Paralel:** Ya (dengan T6.5)
+- **Tujuan:** Laporan evaluasi sesuai ml-spec section 15.
+- **Langkah:** Susun ringkasan data; tabel metrik seluruh kandidat; perbandingan vs naive; grafik MAE per horizon; sensitivitas imputasi; keputusan seleksi K1-K6; keterbatasan (ml-spec section 16). Grafik aktual-vs-prediksi H1/H7 dan contoh forecast kuartil MAE dinyatakan tidak tersedia karena T6.1 hanya menyimpan metrik agregat dan pemilik proyek memilih mempertahankan batas evaluasi satu-kali.
 - **Target:** `reports/evaluation_report.md`, `reports/figures/`
-- **Output:** Laporan evaluasi.
+- **Output:** Laporan evaluasi lokal yang merujuk pada run T6.1 terkunci.
 - **DoD:**
-  - [ ] Tidak ada klaim "akurat" berdasarkan grafik, skor latih, atau satu angka agregat
-  - [ ] Jumlah origin, rentang, dan `n_h` dilaporkan (AC-F05.7)
+  - [x] Tidak ada klaim "akurat" berdasarkan grafik, skor latih, atau satu angka agregat
+  - [x] Jumlah origin, rentang, dan `n_h` dilaporkan (AC-F05.7)
+- **Implementasi:** `train report` memvalidasi lock dan ringkasan/metrik final T6.1, lalu merender data/split, MAE/RMSE/MAPE/ME, `n`/`n_mape`, skill dan kategori vs naive, sensitivitas uji, ablasi E1-E3, bukti K1-K6, serta keterbatasan. Tiga heatmap MAE H1-H7 dibuat dari tabel metrik tersimpan menggunakan Matplotlib Agg. Tidak ada evaluator atau pembacaan ulang target uji. Sesuai keputusan pemilik proyek (lihat `data/DECISIONS.md`), grafik aktual-vs-prediksi H1/H7 dan contoh forecast kuartil tidak tersedia; laporan juga menyebut sensitivitas validasi tidak dapat dibandingkan karena pasangan keluaran sensitivitas tidak tersimpan.
+- **Verifikasi:** `.venv` `python -m pytest tests/unit/test_reporting.py -q -p no:cacheprovider --basetemp=.pytest-t66-report`: 2 passed; `.venv` `python -m src.train report` berhasil menggunakan run T6.1 `20261217T222457003024Z` tanpa evaluasi ulang; `python -m py_compile src/train.py src/reporting.py tests/unit/test_reporting.py` dan `git diff --check` berhasil. Output Markdown dan PNG berada di `reports/` dan diabaikan Git sesuai tata kelola data lokal.
 
 ### T6.7 — Tes artefak (T12, T13, TA-09, TA-11, K13)
 - [ ] **T6.7** | **Prioritas:** Critical | **Estimasi:** 1,0 jam | **Dependensi:** T6.4 | **Paralel:** Ya (dengan T6.5)
