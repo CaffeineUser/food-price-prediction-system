@@ -504,9 +504,9 @@ Dipakai untuk: (a) mengukur **stabilitas** (Bagian 9.3, K4a) dan (b) tie-break t
 |---|---|---|
 | Pemilihan & tuning | target ≤ `train_end` (2026-01-30) | memilih model dan hiperparameter pada validasi |
 | Evaluasi uji akhir | target ≤ `val_end` (2026-07-06) (latih+validasi, hiperparameter terkunci) | **satu kali** menghitung metrik uji akhir |
-| Artefak aplikasi | seluruh data sampai `T_last` (hiperparameter terkunci) **[USULAN]** | model yang dipakai aplikasi, dengan `refit_scope = "all"` dan `metrics_source = "train+val_protocol"` di metadata |
+| Artefak aplikasi | target ≤ `val_end` (train+validation; hiperparameter terkunci) **[FINAL, OML-03 / KK-06, 2026-12-18]** | artefak memakai refit yang sama dengan evaluasi akhir; metadata menyatakan `refit_scope = "train+val"` dan `metrics_source = "train+val"` |
 
-Alternatif yang lebih ketat: artefak aplikasi = model tahap uji akhir (`refit_scope = "train+val"`), sehingga metrik di metadata persis milik model yang dipakai. Pilihan ditetapkan di OML-03 (**masih terbuka**). Apa pun pilihannya, metadata **wajib** menyatakan secara jujur model mana yang menghasilkan metrik yang dilaporkan.
+Keputusan OML-03 memilih artefak aplikasi yang sama dengan refit evaluasi akhir. `metrics_test` dan `baseline_naive_metrics` berasal dari laporan T6.1 yang terkunci; T6.5 tidak mengevaluasi ulang atau memakai target uji untuk pemilihan. Metadata **wajib** menyatakan model terpilih dan run T6.1 yang menghasilkan metrik tersebut. Keputusan pemilik proyek tercatat di `data/DECISIONS.md`.
 
 ---
 
@@ -684,8 +684,8 @@ metadata_ml_extra = {
     "selection": {"criteria_version": "0.2", "chosen_reason": "...",
                   "candidates_val_mae_macro": {...}},
     "beats_naive": True,                     # kategori Bagian 9.2 pada uji akhir
-    "refit_scope": "all",                    # atau "train+val"
-    "metrics_source": "train+val_protocol",  # model mana yang menghasilkan metrics_test
+    "refit_scope": "train+val",              # keputusan OML-03 untuk artefak aplikasi
+    "metrics_source": "train+val",            # refit ini yang menghasilkan model untuk metrics_test
     "eval": {"n_origins": 0, "origin_start": "...", "origin_end": "...",
              "exclude_imputed_targets": True, "n_per_horizon": {...}},
     "metrics_test": {"MAE": {...}, "RMSE": {...}, "MAPE": {...},  # H1–H7 + macro + pooled
@@ -865,7 +865,7 @@ Status per v0.2 (12 Desember 2026). Catatan lengkap ada di `data/DECISIONS.md`.
 |---|---|---|---|
 | OML-01 | Apakah `target_mode = diff_lag1` boleh menggantikan `level` untuk RF/GB | **Terbuka (eksperimen)** — aturan adopsi **FINAL**: `MAE_macro(E1) ≤ 0,98 × MAE_macro(B0)` pada validasi | Uji pada Langkah 6 |
 | OML-02 | Perlakuan target imputasi dalam metrik dan label | **FINAL v0.2** | `exclude_imputed_targets = true` untuk label latih dan evaluasi; sensitivitas dilaporkan (harus identik pada validasi/uji) |
-| OML-03 | Kebijakan artefak akhir: latih ulang pada semua data atau pada latih+validasi | **Terbuka** | Usulan: semua data, dengan metadata `refit_scope` dan `metrics_source` |
+| OML-03 | Kebijakan artefak akhir: latih ulang pada semua data atau pada latih+validasi | **FINAL (2026-12-18; keputusan pemilik proyek)** | `refit_scope="train+val"`, `metrics_source="train+val"`; artefak menyimpan model refit yang dievaluasi di T6.1 |
 | OML-04 | Perlakuan bila tidak ada model ML yang mengalahkan naive | **Terbuka** (bergantung hasil validasi) | Tampilkan model terbaik dengan peringatan `beats_naive = false`; catat di laporan |
 | OML-05 | Mempertahankan fitur `month` | **Aturan keputusan FINAL**, hasil terbuka | E2: buang `month` bila `MAE_macro(E2) ≤ 1,02 × MAE_macro(B1)`; keputusan per seri × algoritma |
 | OML-06 | Satu algoritma untuk semua komoditas atau dipilih per seri | **Dipertahankan dari v0.1 (usulan, selaras OD-08)** | Usulan: algoritma dipilih per seri pada validasi dan dilaporkan |

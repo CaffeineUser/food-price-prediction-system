@@ -23,8 +23,10 @@ import pandas as pd
 from joblib import parallel_backend
 
 from src import data_loader
+from src import artifacts as artifact_store
 from src.config import Config, PROJECT_ROOT, load_config
 from src.errors import (
+    ArtifactMetadataError,
     DataValidationError,
     GateFailedError,
     LeakageTestFailedError,
@@ -56,7 +58,7 @@ from src.preprocessing import (
 )
 from src.quality import QualityContext, QualityReport, run_checks, write_quality_reports
 from src.raw_manifest import RawManifestVerification, result_messages, verify_raw_manifest
-from src.schemas import ForecastSpec
+from src.schemas import ForecastSpec, ModelBundle
 from src.splits import SplitPlan, expanding_folds, make_split, origins
 
 
@@ -2592,6 +2594,272 @@ def stage_final(context: RunContext, *, acknowledge_suspicious: bool = False) ->
     return summary
 
 
+def _artifact_metric_table(frame: pd.DataFrame, series_id: str, model: str
+                           ) -> tuple[dict[str, dict[str, float | None]], dict[str, int], str]:
+    """Extract the selected model's observed-target metrics from the locked T6.1 report."""
+    required = {"series_id", "model", "sensitivity", "h", "MAE", "RMSE", "MAPE", "ME", "n",
+                "category_vs_naive"}
+    if not required.issubset(frame.columns):
+        raise GateFailedError("Artefak ditolak: skema metrik evaluasi final tidak lengkap.", code="E-GATE",
+                              log_detail=f"missing={sorted(required - set(frame.columns))}")
+    rows = frame.loc[
+        frame["series_id"].astype(str).eq(series_id)
+        & frame["model"].astype(str).eq(model)
+        & frame["sensitivity"].astype(str).eq("exclude_imputed")
+    ].copy()
+    expected = [*(str(h) for h in range(1, 8)), "macro", "pooled"]
+
+    def _key(value: Any) -> str:
+        text = str(value).strip()
+        if text.casefold() in {"macro", "pooled"}:
+            return text.casefold()
+        numeric = pd.to_numeric(text, errors="coerce")
+        if pd.isna(numeric) or not float(numeric).is_integer():
+            return "invalid"
+        return str(int(numeric))
+
+    rows["_metric_key"] = rows["h"].map(_key)
+    if len(rows) != len(expected) or set(rows["_metric_key"]) != set(expected):
+        raise GateFailedError("Artefak ditolak: tabel metrik final model tidak lengkap atau duplikat.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={model}")
+    rows = rows.set_index("_metric_key").loc[expected]
+    metrics: dict[str, dict[str, float | None]] = {}
+    for name in ("MAE", "RMSE", "MAPE", "ME"):
+        values: dict[str, float | None] = {}
+        for key, raw in rows[name].items():
+            value = pd.to_numeric(raw, errors="coerce")
+            if pd.isna(value) and name == "MAPE":
+                values[key] = None
+            elif pd.isna(value) or not math.isfinite(float(value)):
+                raise GateFailedError("Artefak ditolak: metrik final tidak finite.", code="E-GATE",
+                                      log_detail=f"series_id={series_id}, model={model}, metric={name}, h={key}")
+            else:
+                values[key] = float(value)
+        metrics[name] = values
+    counts: dict[str, int] = {}
+    for key, raw in rows["n"].items():
+        count = pd.to_numeric(raw, errors="coerce")
+        if pd.isna(count) or not float(count).is_integer() or count < 1:
+            raise GateFailedError("Artefak ditolak: jumlah pasangan metrik final tidak valid.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, model={model}, h={key}")
+        counts[key] = int(count)
+    category_values = rows["category_vs_naive"].astype(str).unique()
+    if len(category_values) != 1 or category_values[0] not in {
+            "baseline", "better_than_naive", "equivalent", "worse_than_naive"}:
+        raise GateFailedError("Artefak ditolak: klasifikasi final model tidak konsisten.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={model}")
+    return metrics, counts, str(category_values[0])
+
+
+def _build_final_artifact_metadata(context: RunContext, series_id: str, locked_report: dict[str, Any],
+                                   candidate: dict[str, Any], plan: SplitPlan, price: pd.Series,
+                                   status: pd.Series, spec: ForecastSpec,
+                                   model_metrics: dict[str, dict[str, float | None]],
+                                   naive_metrics: dict[str, dict[str, float | None]],
+                                   metric_counts: dict[str, int], category: str,
+                                   final_summary: dict[str, Any], quality_report: dict[str, Any]
+                                   ) -> dict[str, Any]:
+    """Build provenance-complete metadata for the same train+validation refit evaluated in T6.1."""
+    selection = locked_report.get("selection", {})
+    quality_checks = quality_report.get("checks")
+    source = quality_report.get("source")
+    if not isinstance(quality_checks, list) or not isinstance(source, dict):
+        raise GateFailedError("Artefak ditolak: laporan kualitas/provenance tidak lengkap.", code="E-GATE",
+                              log_detail=f"series_id={series_id}")
+    source_names = sorted({str(item) for item in source.get("name", []) if str(item).strip()})
+    retrieved_values = [str(item) for item in source.get("retrieved_at", []) if str(item).strip()]
+    if len(source_names) != 1 or len(set(retrieved_values)) != 1:
+        raise GateFailedError("Artefak ditolak: sumber atau tanggal pengambilan data ambigu.", code="E-GATE",
+                              log_detail=f"series_id={series_id}")
+    identity = series_id.split("__")
+    if len(identity) != 3:
+        raise GateFailedError("Artefak ditolak: identitas seri tidak sesuai kontrak.", code="E-GATE",
+                              log_detail=series_id)
+
+    observed = int(status.eq("observed").sum())
+    imputed = int(status.eq("imputed_ffill").sum())
+    if not observed or price.empty or len(status) != len(price):
+        raise GateFailedError("Artefak ditolak: riwayat train+validation tidak lengkap.", code="E-GATE",
+                              log_detail=f"series_id={series_id}")
+    metric_origins = origins(plan, "test")
+    expected_horizons = {str(h) for h in range(1, int(context.config.ml["horizon"]) + 1)}
+    if not expected_horizons.issubset(metric_counts) or set(metric_counts) != (expected_horizons | {"macro", "pooled"}):
+        raise GateFailedError("Artefak ditolak: hitungan evaluasi final tidak mencakup seluruh horizon.", code="E-GATE",
+                              log_detail=f"series_id={series_id}")
+
+    algorithm = str(candidate["algorithm"])
+    if algorithm == "LinearRegression":
+        estimator = spec.estimator.named_steps["regressor"]
+        hyperparameters: dict[str, Any] = {
+            "regressor": estimator.get_params(deep=False),
+            "calendar_transform": "OneHotEncoder(handle_unknown=ignore)",
+            "numeric_transform": "StandardScaler",
+        }
+    else:
+        model_key = {"RandomForest": "random_forest", "GradientBoosting": "gradient_boosting"}[algorithm]
+        hyperparameters = {
+            **dict(candidate.get("parameters", {})),
+            **dict(context.config.ml["models"][model_key]["fixed"]),
+            "random_state": int(context.config.ml["seed"]),
+        }
+    features = list(candidate["feature_names"])
+    quality_by_id = {str(item.get("check_id")): str(item.get("status")) for item in quality_checks
+                     if isinstance(item, dict)}
+    train_end = plan.train_end.date().isoformat()
+    val_end = plan.val_end.date().isoformat()
+    test_end = plan.test_end.date().isoformat()
+    now = datetime.now(ZoneInfo(str(context.config.app["runtime"]["timezone"]))).isoformat(timespec="seconds")
+    return {
+        "series_id": series_id,
+        "commodity_id": identity[0], "region_id": identity[1], "price_level": identity[2],
+        "unit": str(context.config.data_spec["scope"]["unit"]),
+        "source_name": source_names[0], "source_retrieved_at": retrieved_values[0],
+        "data_start": price.index.min().date().isoformat(), "data_end": val_end,
+        "n_observed": observed, "pct_missing": float(status.ne("observed").mean()), "n_imputed": imputed,
+        "imputation_rule": f"ffill_max_{int(context.config.data_spec['ffill_limit_days'])}_days",
+        "feature_names": features, "algorithm": algorithm, "hyperparameters": hyperparameters,
+        "model_version": "v0.1.0", "trained_at": now,
+        "split": {"train_end": train_end, "val_end": val_end, "test_end": test_end},
+        "target_mode": str(candidate["target_mode"]), "strategy": str(context.config.ml["strategy"]),
+        "horizon": int(context.config.ml["horizon"]),
+        "max_lookback_days": int(context.config.ml["max_lookback_days"]),
+        "ablation": {"E1": str(candidate["target_mode"]) == "diff_lag1",
+                     "E2": "day_of_week" not in features, "E3": "month" not in features},
+        "missing_policy": {
+            "ffill_limit_days": int(context.config.ml["missing"]["ffill_limit_days"]),
+            "nan_tolerance_in_window": int(context.config.ml["missing"]["nan_tolerance_in_window"]),
+            "exclude_imputed_targets": bool(context.config.ml["missing"]["exclude_imputed_targets"]),
+            "n_imputed_days": imputed, "n_imputed_labels_excluded": imputed,
+        },
+        "train_price_min": float(spec.train_price_min), "train_price_max": float(spec.train_price_max),
+        "random_state": int(context.config.ml["seed"]),
+        "library_versions": artifact_store._library_versions(),
+        "selection": {
+            "criteria_version": "0.2", "chosen_reason": str(selection.get("selection_reason", "")),
+            "selected_model": str(candidate["model"]),
+            "selection_basis": str(selection.get("selection_basis", "")),
+            "ablation_variant": str(candidate.get("ablation_variant", "")),
+            "validation_metrics_macro": candidate.get("metrics_macro", {}),
+            "metrics_test_model": str(candidate["model"]),
+            "metrics_test_run_id": str(final_summary["run_id"]),
+            "locked_selection_commit": locked_report.get("git_commit_hash"),
+        },
+        "beats_naive": category == "better_than_naive",
+        "refit_scope": "train+val", "metrics_source": "train+val",
+        "eval": {"n_origins": len(metric_origins),
+                 "origin_start": metric_origins[0].date().isoformat(),
+                 "origin_end": metric_origins[-1].date().isoformat(),
+                 "exclude_imputed_targets": bool(context.config.ml["eval"]["exclude_imputed_targets"]),
+                 "n_per_horizon": {str(h): metric_counts[str(h)] for h in range(1, 8)}},
+        "metrics_test": model_metrics, "baseline_naive_metrics": naive_metrics,
+        "data_spec_version": str(context.config.data_spec["data_spec_version"]),
+        "ml_spec_version": str(context.config.ml["ml_spec_version"]),
+        "min_history_days": int(context.config.data_spec["inference"]["min_history_days"]),
+        "max_staleness_days": int(context.config.data_spec["inference"]["max_staleness_days_warn"]),
+        "config_hash": context.config.hash(),
+        "quality": {"gate_status": str(quality_report.get("gate_status", "")),
+                    "checks": quality_by_id,
+                    "train_observed_days": observed, "train_imputed_days": imputed,
+                    "eligible_train_rows": _expected_training_rows(context, series_id),
+                    "eligible_validation_rows": _split_validation_rows(context, series_id)},
+    }
+
+
+def _artifact_verification_history(history: pd.Series, config: Config) -> pd.Series:
+    """Keep the latest finite daily suffix needed to verify a saved forecast after reload."""
+    required_days = max(int(config.data_spec["inference"]["min_history_days"]),
+                        int(config.ml["max_lookback_days"]))
+    invalid_dates = [day for day, value in history.items() if not math.isfinite(float(value))]
+    if invalid_dates:
+        history = history.loc[history.index > max(invalid_dates)]
+    if (len(history) < required_days
+            or not history.index.is_unique or not history.index.is_monotonic_increasing
+            or not history.index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()
+            or any(not math.isfinite(float(value)) for value in history.to_numpy())):
+        raise GateFailedError("Artefak ditolak: riwayat akhir tidak cukup untuk verifikasi forecast.", code="E-GATE",
+                              log_detail=f"required_days={required_days}, available={len(history)}")
+    return history.tail(required_days).copy()
+
+
+def stage_artifacts(context: RunContext) -> dict[str, Any]:
+    """Refit locked winners on train+validation and persist metadata tied to T6.1 metrics."""
+    locked = require_final_gate(context)
+    reports_dir = context.project_root / "reports"
+    metrics_path = reports_dir / "final_evaluation_metrics.csv"
+    summary_path = reports_dir / "final_evaluation_summary.json"
+    try:
+        final_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        metrics = pd.read_csv(metrics_path)
+    except (OSError, UnicodeError, json.JSONDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise GateFailedError("Artefak ditolak: laporan uji final T6.1 tidak tersedia atau rusak.", code="E-GATE",
+                              log_detail=str(exc)) from exc
+    if (final_summary.get("status") != "completed"
+            or final_summary.get("config_hash") != context.config.hash()
+            or final_summary.get("metrics_file") != metrics_path.name
+            or final_summary.get("locked_series") != sorted(locked)):
+        raise LockViolationError("Artefak ditolak: ringkasan T6.1 tidak cocok dengan lock aktif.",
+                                 log_detail="final summary lock/config mismatch")
+
+    plans = {sid: _validation_split_plan(context, sid) for sid in sorted(locked)}
+    histories = _read_validation_history(context, set(locked), max(plan.val_end for plan in plans.values()))
+    models_configured = context.config.app["paths"]["models_dir"]
+    models_dir = Path(str(models_configured))
+    if not models_dir.is_absolute():
+        models_dir = context.project_root / models_dir
+    pending: list[tuple[str, ModelBundle, pd.Series]] = []
+    for series_id in sorted(locked):
+        report = locked[series_id]
+        selection = report.get("selection", {})
+        chosen = selection.get("selected_model")
+        candidates = selection.get("candidates")
+        candidate_matches = [item for item in candidates or [] if item.get("model") == chosen]
+        if (not chosen or len(candidate_matches) != 1
+                or final_summary.get("selection_reports", {}).get(series_id) != report.get("git_commit_hash")
+                or final_summary.get("candidate_count_by_series", {}).get(series_id) != len(candidates or [])):
+            raise LockViolationError("Artefak ditolak: kandidat/lock tidak cocok dengan evaluasi final.",
+                                     log_detail=f"series_id={series_id}")
+        candidate = candidate_matches[0]
+        final_classification = final_summary.get("classification", {}).get(series_id, {}).get(chosen, {})
+        model_metrics, model_counts, category = _artifact_metric_table(metrics, series_id, chosen)
+        naive_metrics, naive_counts, naive_category = _artifact_metric_table(metrics, series_id, "naive")
+        if (final_classification.get("category") != category or naive_category != "baseline"
+                or any(model_counts.get(str(h)) != naive_counts.get(str(h)) for h in range(1, 8))):
+            raise LockViolationError("Artefak ditolak: klasifikasi/metrik T6.1 tidak sinkron.",
+                                     log_detail=f"series_id={series_id}, model={chosen}")
+        plan = plans[series_id]
+        fitted_spec = _fit_final_candidate(context, series_id, candidate, plan)
+        price, status = histories[series_id]
+        quality_path = context.processed_dir / f"quality_report_{series_id}.json"
+        try:
+            quality_report = json.loads(quality_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise GateFailedError("Artefak ditolak: laporan kualitas Gerbang 1 tidak tersedia.", code="E-GATE",
+                                  log_detail=f"{quality_path.name}: {exc}") from exc
+        if quality_report.get("series_id") != series_id or quality_report.get("gate_status") != "PASS":
+            raise GateFailedError("Artefak ditolak: Gerbang 1 tidak PASS untuk seri.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}, gate={quality_report.get('gate_status')}")
+        metadata = _build_final_artifact_metadata(
+            context, series_id, report, candidate, plan, price, status, fitted_spec,
+            model_metrics, naive_metrics, model_counts, category, final_summary, quality_report)
+        try:
+            artifact_store.validate_metadata(metadata, context.config)
+        except ArtifactMetadataError as exc:
+            raise GateFailedError("Artefak ditolak: metadata final tidak memenuhi kontrak.", code="E-GATE",
+                                  log_detail=f"series_id={series_id}: {exc.log_detail}") from exc
+        bundle = ModelBundle(fitted_spec.estimator, metadata, artifact_store.BUNDLE_FORMAT_VERSION)
+        pending.append((series_id, bundle, _artifact_verification_history(price, context.config)))
+
+    saved: dict[str, str] = {}
+    for series_id, bundle, history in pending:
+        path = artifact_store.save_bundle(bundle, models_dir, history, cfg=context.config)
+        saved[series_id] = path.name
+        context.logger.info("final_artifact_saved series_id=%s model=%s version=%s artifact=%s beats_naive=%s",
+                            series_id, bundle.metadata["selection"]["selected_model"],
+                            bundle.metadata["model_version"], path.name, bundle.metadata["beats_naive"])
+    return {"status": "completed", "refit_scope": "train+val", "config_hash": context.config.hash(),
+            "run_id": final_summary["run_id"], "artifacts": saved}
+
+
 def _git_lock_metadata(project_root: Path) -> tuple[str | None, bool | None]:
     """Return HEAD and whether the worktree is dirty; absence of Git is supported."""
     try:
@@ -2860,6 +3128,7 @@ def main(argv: list[str] | None = None) -> int:
     final_parser = commands.add_parser("final", help="run the locked final evaluation once")
     final_parser.add_argument("--acknowledge-suspicious", action="store_true",
                               help="continue despite an active validation alarm")
+    commands.add_parser("artifacts", help="refit locked winners on train+validation and save model bundles")
     all_parser = commands.add_parser("all", help="run offline stages through the Gate 4 lock boundary")
     all_parser.add_argument("--confirm-lock", action="store_true",
                             help="explicitly approve locking selections at the Gate 4 boundary")
@@ -2902,6 +3171,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "final":
             stage_final(context, acknowledge_suspicious=args.acknowledge_suspicious)
+            return 0
+        if args.command == "artifacts":
+            stage_artifacts(context)
             return 0
         if args.command == "all":
             stage_all(context, confirm_lock=args.confirm_lock)

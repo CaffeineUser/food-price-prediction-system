@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T6.5 artefak model final:** setelah OML-03 disetujui untuk `refit_scope="train+val"`, tambahkan `train artifacts` untuk refit kandidat terkunci per seri sampai `val_end` dan menyimpan bundle v0.1.0 dengan metadata yang menautkan model serta metrik uji ke run T6.1. Run artefak `20261218T013129711329Z` menghasilkan tiga bundle lokal. Hasil T6.1 yang dirujuk: Beras `RandomForest_rf_18` MAE macro Rp60,48 vs naive Rp68,61 (lebih baik); Cabai `LinearRegression_Bstar` Rp2.759,92 vs Rp2.747,77 (setara, `beats_naive=false`); Telur `GradientBoosting_gb_03` Rp175,90 vs Rp192,91 (lebih baik). T6.5 tidak mengevaluasi ulang target uji.
+
+### 2026-12-18
 - **T6.4 pemuatan bundle artefak:** tambahkan pemuatan berdasarkan `series_id` dengan verifikasi containment path, sidecar, ukuran, checksum, versi format, dan metadata. Model dikembalikan melalui `FrozenEstimator` untuk membatasi API ke `predict`; Random Forest mengikuti `n_jobs` inference konfigurasi dan perbedaan versi pustaka menghasilkan warning. Tidak ada artefak model produksi yang dimuat atau dibuat.
 
 ### 2026-12-18

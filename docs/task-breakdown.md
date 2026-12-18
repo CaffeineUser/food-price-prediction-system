@@ -865,13 +865,16 @@ JALUR PARALEL:
 - **Verifikasi:** `.venv` `python -m pytest tests/unit/test_artifacts_save.py tests/unit/test_schemas.py tests/unit/test_import_boundaries.py -q -p no:cacheprovider --basetemp=.pytest-t64-load`: 57 passed dalam 88,15 detik; tes RF `python -m pytest tests/unit/test_artifacts_save.py::test_load_bundle_applies_configured_single_worker_to_random_forest -q -p no:cacheprovider --basetemp=.pytest-t64-rf`: 1 passed dalam 11,29 detik; tes containment path `python -m pytest tests/unit/test_artifacts_save.py::test_load_bundle_uses_series_id_only_and_types_missing_or_invalid_requests -q -p no:cacheprovider --basetemp=.pytest-t64-path`: 1 passed dalam 5,10 detik. `py_compile` dan `git diff --check` berhasil.
 
 ### T6.5 — Latih ulang sesuai kebijakan artefak dan simpan
-- [ ] **T6.5** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T6.1, T6.4, **[KONFIRMASI KK-06]** | **Paralel:** Tidak
+- [x] **T6.5** | **Prioritas:** Critical | **Estimasi:** 0,5 jam | **Dependensi:** T6.1, T6.4, KK-06 disetujui | **Paralel:** Tidak
 - **Tujuan:** Menghasilkan `models/model_<series_id>.joblib` final.
-- **Langkah:** Terapkan kebijakan OML-03 (usulan `refit_scope="all"`, `metrics_source="train+val_protocol"`; alternatif `train+val`); lengkapi metadata (`beats_naive`, `metrics_test`, `baseline_naive_metrics`, `eval`, `config_hash`, `quality` ringkas, `library_versions`); simpan dengan T6.3.
+- **Langkah:** Terapkan keputusan OML-03 `refit_scope="train+val"`, `metrics_source="train+val"`; refit kandidat terkunci pada label hingga `val_end`, ambil metrik kandidat terpilih dan naive dari laporan T6.1 tanpa mengevaluasi ulang set uji; lengkapi metadata (`beats_naive`, `metrics_test`, `baseline_naive_metrics`, `eval`, `config_hash`, ringkasan `quality`, `library_versions`); simpan melalui T6.3.
 - **Target:** `models/model_<series_id>.joblib`, `models/model_<series_id>.meta.json`, `CHANGELOG.md`
 - **Output:** Artefak final per seri.
 - **DoD:**
-  - [ ] Metadata jujur menyatakan model mana yang menghasilkan metrik
+  - [x] Metadata jujur menyatakan model mana yang menghasilkan metrik
+- **Implementasi:** `train artifacts` memvalidasi lock dan laporan T6.1, mengambil kandidat terpilih serta metrik uji/naive tanpa menjalankan evaluasi ulang, lalu refit kandidat yang sama sampai `val_end`. Metadata tiap bundle mencatat `refit_scope="train+val"`, `metrics_source="train+val"`, model terpilih, run ID evaluasi T6.1, alasan seleksi, metrik lengkap, baseline naive, kualitas Gerbang 1, split, konfigurasi, dan versi pustaka. Bundle disimpan melalui T6.3 dan ketiganya lolos verifikasi prediksi setelah muat ulang.
+- **Artefak lokal:** run `20261218T013129711329Z`; tiga bundle v0.1.0 berada di `models/` (diabaikan Git). Beras `RandomForest_rf_18` MAE macro Rp60,48 vs naive Rp68,61 (`beats_naive=true`); cabai `LinearRegression_Bstar` Rp2.759,92 vs Rp2.747,77 (setara, `beats_naive=false`); telur `GradientBoosting_gb_03` Rp175,90 vs Rp192,91 (`beats_naive=true`). Nilai metrik adalah hasil T6.1 run `20261217T222457003024Z`, bukan hasil evaluasi ulang T6.5.
+- **Verifikasi:** `python -m pytest tests/unit/test_train_artifacts.py tests/unit/test_train_model_selection.py tests/integration/test_train_gates.py -q -p no:cacheprovider --basetemp=.pytest-t65-regression`: 10 passed dalam 9,04 detik; `python -m py_compile src/train.py tests/unit/test_train_artifacts.py` dan `git diff --check` berhasil. `python -m src.train artifacts` selesai untuk ketiga seri; pemanggilan `load_bundle` memuat dan memvalidasi metadata seluruh artefak.
 
 ## E6.3 — Laporan dan validasi
 
@@ -1283,7 +1286,7 @@ Daftar OD/OML/OA/RD lengkap ada di dokumen spesifikasi. Berikut yang **menghamba
 | KK-03 | Menyetujui `ForecastSpec` (OA-01) | **DISETUJUI** (ml-spec v0.2; field `train_price_min/max` di v0.2.1; `data/DECISIONS.md` §4) | T2.5, T2.13, T9.7 | P2 |
 | KK-04 | Bentuk antarmuka pendaftaran berkas mentah / unduhan manual | **DIPUTUSKAN 2026-12-12:** `register_raw_file()` dipanggil lewat tindakan eksplisit (bukan otomatis oleh `train prepare`, yang read-only secara bawaan); lokasi raw datar di `data/raw/`; **diperluas 2026-12-12:** status `registered_overlap` untuk snapshot beririsan dan validasi metadata terhadap isi berkas/mapping | T3.1 | Selesai |
 | KK-05 | Konfigurasi CV (`K`, panjang blok) bila data pendek | Tetapkan setelah panjang data diketahui dan **sebelum** melihat hasil; turunkan `K` ke 3 bila perlu | T5.7 | Awal P5 |
-| KK-06 | Kebijakan artefak akhir (OML-03) | `refit_scope="all"` dengan `metrics_source` jujur | T6.5 | P6 |
+| KK-06 | Kebijakan artefak akhir (OML-03) | **DISETUJUI 2026-12-18:** `refit_scope="train+val"`, `metrics_source="train+val"`; lihat `data/DECISIONS.md` | T6.5 | Selesai |
 | KK-07 | Cakupan komoditas bila hanya tersedia 2 minggu | Kurangi ke 1–2 komoditas (Bagian 14) | seluruh P3, P5, P6 | Sebelum P1 selesai |
 
 Keputusan dari spesifikasi yang harus final pada fase tertentu:
