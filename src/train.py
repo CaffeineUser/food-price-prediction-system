@@ -20,6 +20,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from joblib import parallel_backend
 
 from src import data_loader
 from src.config import Config, PROJECT_ROOT, load_config
@@ -31,7 +32,8 @@ from src.errors import (
     OfflineError,
     SelectionNotLockedError,
 )
-from src.evaluate import check_suspicious_validation_results, compute_metrics, rolling_origin_eval
+from src.evaluate import (check_suspicious_validation_results, classify_vs_naive, compute_metrics,
+                          rolling_origin_eval)
 from src.estimators import NaiveEstimator, SeasonalNaive7Estimator, make_estimator
 from src.feature_engineering import FEATURE_NAMES, MAX_LOOKBACK, make_supervised
 from src.preprocessing import (
@@ -2406,11 +2408,188 @@ def require_final_gate(context: RunContext) -> dict[str, dict[str, Any]]:
     return reports
 
 
-def stage_final(context: RunContext) -> None:
-    """Enforce Gate 4; final metrics are implemented in T6.1."""
-    require_final_gate(context)
-    raise GateFailedError("Evaluasi final belum tersedia; implementasinya dijadwalkan pada T6.1.",
-                          code="E-GATE", log_detail="final evaluation stage is not implemented")
+def _read_final_history(context: RunContext, series_ids: set[str], test_end: pd.Timestamp
+                        ) -> dict[str, tuple[pd.Series, pd.Series]]:
+    """Read actual values/status only after Gate 4, through the locked test end."""
+    required = {"date", "series_id", "price_idr", "obs_status"}
+    rows: dict[str, list[tuple[pd.Timestamp, float, str]]] = {sid: [] for sid in series_ids}
+    last_date: dict[str, pd.Timestamp] = {}
+    try:
+        with context.prices_clean_path.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or not required.issubset(reader.fieldnames):
+                raise DataValidationError("Skema Lapisan 1 tidak lengkap untuk evaluasi final.",
+                                          code="E-FINAL-INPUT")
+            for row_no, row in enumerate(reader, start=2):
+                sid = str(row.get("series_id", "")).strip()
+                if sid not in series_ids:
+                    raise DataValidationError("Lapisan 1 memuat seri di luar SplitPlan.",
+                                              code="E-FINAL-INPUT", log_detail=f"row={row_no}, series={sid}")
+                try:
+                    target_date = pd.Timestamp(date.fromisoformat(str(row["date"])))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise DataValidationError("Tanggal Lapisan 1 tidak valid untuk evaluasi final.",
+                                              code="E-FINAL-INPUT", log_detail=f"row={row_no}") from exc
+                if sid in last_date and target_date <= last_date[sid]:
+                    raise DataValidationError("Tanggal Lapisan 1 harus unik dan berurutan per seri.",
+                                              code="E-FINAL-INPUT", log_detail=f"row={row_no}, series={sid}")
+                last_date[sid] = target_date
+                if target_date > test_end:
+                    continue
+                raw = str(row.get("price_idr", "")).strip()
+                parsed = pd.to_numeric(raw, errors="coerce")
+                status = str(row.get("obs_status", "")).strip()
+                if not status or (raw and pd.isna(parsed)) or (pd.notna(parsed) and not math.isfinite(float(parsed))):
+                    raise DataValidationError("Harga/status Lapisan 1 tidak valid sampai test_end.",
+                                              code="E-FINAL-INPUT", log_detail=f"row={row_no}, series={sid}")
+                rows[sid].append((target_date, float(parsed) if pd.notna(parsed) else float("nan"), status))
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DataValidationError("Lapisan 1 tidak dapat dibaca untuk evaluasi final.",
+                                  code="E-FINAL-INPUT", log_detail=str(exc)) from exc
+    result = {}
+    for sid, items in rows.items():
+        idx = pd.DatetimeIndex([item[0] for item in items], name="date")
+        if (not len(idx) or not idx.is_unique or not idx.is_monotonic_increasing
+                or not idx.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()
+                or idx.max() != test_end):
+            raise DataValidationError("Riwayat final harus kontinu harian hingga test_end.",
+                                      code="E-FINAL-INPUT", log_detail=f"series_id={sid}")
+        result[sid] = (pd.Series([item[1] for item in items], index=idx, dtype="float64", name="price_idr"),
+                       pd.Series([item[2] for item in items], index=idx, dtype="string", name="obs_status"))
+    return result
+
+
+def _fit_final_candidate(context: RunContext, series_id: str, candidate: dict[str, Any], plan: SplitPlan):
+    frame = _read_training_features(context, series_id, plan.val_end)
+    if len(frame) != int(_expected_training_rows(context, series_id) + _split_validation_rows(context, series_id)):
+        raise GateFailedError("Jumlah label refit train+validation tidak cocok dengan SplitPlan.", code="E-GATE",
+                              log_detail=f"series_id={series_id}, model={candidate.get('model')}")
+    features = list(candidate["feature_names"])
+    mode = candidate["target_mode"]
+    y = frame["target"] if mode == "level" else frame["target"] - frame["lag_1"]
+    model_key = {"RandomForest": "random_forest", "GradientBoosting": "gradient_boosting"}.get(
+        candidate["algorithm"])
+    params = dict(candidate.get("parameters", {}))
+    if model_key:
+        grid = context.config.ml["models"][model_key]["grid"]
+        for name, value in list(params.items()):
+            examples = [item for item in grid.get(name, []) if item is not None]
+            if examples and isinstance(examples[0], int) and not isinstance(examples[0], bool) and value is not None:
+                params[name] = int(value)
+            elif examples and isinstance(examples[0], float) and value is not None:
+                params[name] = float(value)
+    estimator = make_estimator(candidate["algorithm"], params, context.seed)
+    with parallel_backend("threading"):
+        estimator.fit(frame.loc[:, features], y)
+    if candidate["algorithm"] == "RandomForest":
+        # n_jobs affects execution only; serial prediction avoids dispatching hundreds of trees
+        # to workers for each single-row recursive step. Refit still uses the locked n_jobs value.
+        estimator.set_params(n_jobs=1)
+    return ForecastSpec(series_id=series_id, estimator=estimator, feature_names=tuple(features),
+                        target_mode=mode, unit=f"Rp/{context.config.data_spec['scope']['unit']}",
+                        algorithm=candidate["algorithm"],
+                        model_version=f"{candidate['model']}@{context.config.hash()[:12]}",
+                        train_price_min=float(frame["target"].min()), train_price_max=float(frame["target"].max()))
+
+
+def _split_validation_rows(context: RunContext, series_id: str) -> int:
+    payload = json.loads((context.processed_dir / f"split_plan_{series_id}.json").read_text(encoding="utf-8"))
+    return int(payload["validation"]["eligible_rows"])
+
+
+def stage_final(context: RunContext, *, acknowledge_suspicious: bool = False) -> dict[str, Any]:
+    """Run the single locked, recursive final evaluation for every candidate."""
+    locked = require_final_gate(context)  # Must precede any access to test-period values.
+    series_ids = set(locked)
+    alarm_path = context.project_root / "reports" / "leakage_alarm_validation.json"
+    try:
+        alarm = json.loads(alarm_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise GateFailedError("Laporan alarm validasi tidak tersedia untuk evaluasi final.", code="E-GATE",
+                              log_detail=str(exc)) from exc
+    if alarm.get("config_hash") != context.config.hash():
+        raise LockViolationError("Laporan alarm validasi tidak cocok dengan lock aktif.", log_detail="alarm config_hash mismatch")
+    if alarm.get("status") != "clear" and not acknowledge_suspicious:
+        raise GateFailedError("Alarm validasi aktif; evaluasi final memerlukan --acknowledge-suspicious.",
+                              code="E-GATE", log_detail=f"alarm status={alarm.get('status')!r}")
+    reports_dir = context.project_root / "reports"
+    marker = reports_dir / "final_evaluation_started.json"
+    metrics_path = reports_dir / "final_evaluation_metrics.csv"
+    summary_path = reports_dir / "final_evaluation_summary.json"
+    retry_count = 0
+    if marker.exists() or metrics_path.exists() or summary_path.exists():
+        try:
+            prior = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise LockViolationError("Status evaluasi final tidak dapat diverifikasi; evaluasi ditolak.",
+                                     log_detail=str(exc)) from exc
+        if (metrics_path.exists() or summary_path.exists() or prior.get("status") != "retry_authorized"
+                or not str(prior.get("retry_reason", "")).strip() or int(prior.get("retry_count", 0)) >= 7):
+            raise LockViolationError("Evaluasi final untuk versi ini sudah dimulai atau selesai; tidak boleh diulang.",
+                                     log_detail="final evaluation retry lacks documented authorization")
+        retry_count = int(prior.get("retry_count", 0)) + 1
+    plans = {sid: _validation_split_plan(context, sid) for sid in sorted(series_ids)}
+    # Mark the single-use boundary before reading any test actuals; a failed run requires an explicit owner decision.
+    _write_json_atomic({"run_id": context.run_id, "config_hash": context.config.hash(),
+                        "series": sorted(series_ids), "status": "started", "retry_count": retry_count}, marker)
+    histories = _read_final_history(context, series_ids, max(plan.test_end for plan in plans.values()))
+    metric_rows: list[dict[str, Any]] = []
+    classifications: dict[str, Any] = {}
+    for sid in sorted(series_ids):
+        plan, report = plans[sid], locked[sid]
+        test_origins = origins(plan, "test")
+        price, status = histories[sid]
+        candidates = report.get("selection", {}).get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise LockViolationError("Laporan terkunci tidak memuat daftar kandidat lengkap.", log_detail=sid)
+        unit = f"Rp/{context.config.data_spec['scope']['unit']}"
+        naive_spec = ForecastSpec(sid, NaiveEstimator(), ("lag_1",), "level", unit, "Naive",
+                                  "naive_last_value", None, None)
+        with parallel_backend("threading"):
+            naive_eval_all = rolling_origin_eval(price, naive_spec, test_origins, context.config,
+                                                 target_status=status, exclude_imputed_targets=False)
+        naive_eval_observed = naive_eval_all.loc[naive_eval_all["target_status"].ne("imputed_ffill")]
+        naive_metrics = compute_metrics(naive_eval_observed, context.config)
+        classifications[sid] = {}
+        for candidate in [{"model": "naive", "algorithm": "Naive", "feature_names": ["lag_1"],
+                           "target_mode": "level", "parameters": {}}, *candidates]:
+            if candidate["model"] == "naive":
+                spec, all_eval = naive_spec, naive_eval_all
+            else:
+                spec = _fit_final_candidate(context, sid, candidate, plan)
+                with parallel_backend("threading"):
+                    all_eval = rolling_origin_eval(price, spec, test_origins, context.config,
+                                                   target_status=status, exclude_imputed_targets=False)
+            observed_eval = all_eval.loc[all_eval["target_status"].ne("imputed_ffill")]
+            metrics = compute_metrics(observed_eval, context.config)
+            sensitivity_metrics = compute_metrics(all_eval, context.config)
+            if candidate["model"] == "naive":
+                comparison = {"skill_by_horizon": None, "skill_macro": None,
+                              "delta_mae_macro": None, "category": "baseline"}
+            else:
+                comparison = classify_vs_naive(metrics, naive_metrics, context.config)
+            classifications[sid][candidate["model"]] = comparison
+            for sensitivity, table in (("exclude_imputed", metrics), ("include_imputed", sensitivity_metrics)):
+                for row in table.to_dict(orient="records"):
+                    metric_rows.append({"series_id": sid, "model": candidate["model"],
+                                        "algorithm": candidate["algorithm"], "unit": unit,
+                                        "sensitivity": sensitivity, **row,
+                                        "skill_macro": comparison["skill_macro"], "category_vs_naive": comparison["category"]})
+    _write_baseline_csv_atomic(pd.DataFrame(metric_rows), metrics_path)
+    summary = {"schema_version": 1, "run_id": context.run_id, "config_hash": context.config.hash(),
+               "unit": f"Rp/{context.config.data_spec['scope']['unit']}",
+               "locked_series": sorted(series_ids),
+               "selection_reports": {sid: locked[sid].get("git_commit_hash") for sid in sorted(series_ids)},
+               "test_window": {"start": min(p.test.min() for p in plans.values()).date().isoformat(),
+                               "end": max(p.test_end for p in plans.values()).date().isoformat()},
+               "candidate_count_by_series": {sid: len(locked[sid]["selection"]["candidates"]) for sid in sorted(series_ids)},
+               "acknowledged_suspicious_alarm": bool(acknowledge_suspicious),
+               "classification": classifications, "metrics_file": metrics_path.name, "status": "completed"}
+    _write_json_atomic(summary, summary_path)
+    _write_json_atomic({"run_id": context.run_id, "config_hash": context.config.hash(),
+                        "series": sorted(series_ids), "status": "completed", "retry_count": retry_count}, marker)
+    context.logger.info("final_evaluation_complete series=%d metrics=%s summary=%s", len(series_ids), metrics_path, summary_path)
+    return summary
 
 
 def _git_lock_metadata(project_root: Path) -> tuple[str | None, bool | None]:
@@ -2678,7 +2857,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("cv-stability", help="evaluate expanding-window stability on train and validation")
     commands.add_parser("select-models", help="apply K1-K6 to B* candidates and write unlocked selection reports")
     commands.add_parser("lock", help="lock current per-series selections before final evaluation")
-    commands.add_parser("final", help="check Gate 4 before final evaluation")
+    final_parser = commands.add_parser("final", help="run the locked final evaluation once")
+    final_parser.add_argument("--acknowledge-suspicious", action="store_true",
+                              help="continue despite an active validation alarm")
     all_parser = commands.add_parser("all", help="run offline stages through the Gate 4 lock boundary")
     all_parser.add_argument("--confirm-lock", action="store_true",
                             help="explicitly approve locking selections at the Gate 4 boundary")
@@ -2720,7 +2901,7 @@ def main(argv: list[str] | None = None) -> int:
             stage_lock(context)
             return 0
         if args.command == "final":
-            stage_final(context)
+            stage_final(context, acknowledge_suspicious=args.acknowledge_suspicious)
             return 0
         if args.command == "all":
             stage_all(context, confirm_lock=args.confirm_lock)

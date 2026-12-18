@@ -7,6 +7,9 @@ Format: tanggal ISO, terbaru di atas. Setiap entri model/data wajib menyebut ver
 ## [Belum dirilis]
 
 ### 2026-12-18
+- **T6.1 evaluasi akhir (ml-spec §9.5):** tambahkan `train final` sekali-per-lock untuk refit 31 kandidat terkunci per seri pada train+validation, lalu evaluasi rekursif pada 151 origin uji dan bandingkan dengan naive. Run `20261217T222457003024Z` menghasilkan 1.728 baris metrik lokal (per horizon, macro, pooled; sensitivitas imputasi; skill/kategori). Model pilihan K3/K6 unggul dari naive pada Beras (MAE macro Rp60,48 vs Rp68,61; skill 11,86%) dan Telur (Rp175,90 vs Rp192,91; 8,82%); Cabai setara (Rp2.759,92 vs Rp2.747,77; −0,44%). Keseluruhan 93 kandidat: 48 lebih baik, 15 setara, 30 lebih buruk. Tidak ada label imputasi pada pasangan uji sehingga hasil sensitivitas sama. Tidak ada tuning setelah melihat uji. Verifikasi: 6 tes fokus lulus, kompilasi dan audit keluaran berhasil.
+
+### 2026-12-18
 - **T5.12 Gerbang 4 disetujui:** audit melaporkan tiga seri, masing-masing 31 kandidat, split/origin konsisten, dan pencocokan MAE seluruh 93 kandidat dengan laporan tuning. Pemilik proyek secara eksplisit menyetujui pembukaan split uji untuk evaluasi T6.1. Fingerprint CV/seleksi lama dan rerun parsial dicatat sebagai keterbatasan keterlacakan; evaluasi metrik/prediksi uji belum dijalankan.
 
 ### 2026-12-17
