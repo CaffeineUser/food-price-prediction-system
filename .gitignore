@@ -23,6 +23,8 @@ reports/ablation_summary.json
 reports/cv_stability.csv
 reports/cv_stability_summary.json
 reports/model_selection_*.json
+reports/final_evaluation_*.csv
+reports/final_evaluation_*.json
 __pycache__/
 *.py[cod]
 *$py.class

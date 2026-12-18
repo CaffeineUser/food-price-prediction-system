@@ -816,14 +816,18 @@ JALUR PARALEL:
 ## E6.1 — Uji akhir
 
 ### T6.1 — `train final`: uji akhir semua kandidat
-- [ ] **T6.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T5.12 | **Paralel:** Tidak
+- [x] **T6.1** | **Prioritas:** Critical | **Estimasi:** 2,0 jam | **Dependensi:** T5.12 | **Paralel:** Tidak
 - **Tujuan:** Metrik uji akhir yang jujur untuk **semua** kandidat (ml-spec §9.5).
 - **Langkah:** Tolak jalan bila belum terkunci atau `config_hash` berubah; latih ulang pada `target ≤ val_end` dengan hiperparameter terkunci; evaluasi rekursif pada origin uji; hitung MAE/RMSE/MAPE/ME per horizon + macro + pooled + `n_h`, skill vs naive, kategori; sensitivitas dengan/tanpa target imputasi; bila alarm T5.4 aktif, wajibkan `--acknowledge-suspicious`. Bila hasil jelek: **jangan menyetel ulang**; bila bug ditemukan dan uji diulang, catat alasannya.
 - **Target:** `src/train.py` (stage_final), `reports/`
 - **Output:** Tabel metrik uji akhir per model × komoditas × horizon.
 - **DoD:**
-  - [ ] Uji akhir dijalankan satu kali per versi terkunci
-  - [ ] Pernyataan lebih baik/setara/lebih buruk dari naive tersedia per model dan komoditas (AC-F05.6)
+  - [x] Uji akhir dijalankan satu kali per versi terkunci *(run metrik berhasil `20261217T222457003024Z`, config hash terkunci; percobaan sebelumnya terhenti karena bug implementasi dan alasannya dicatat di `data/DECISIONS.md`, sesuai pengecualian task untuk pengulangan akibat bug)*
+  - [x] Pernyataan lebih baik/setara/lebih buruk dari naive tersedia per model dan komoditas (AC-F05.6)
+- **Implementasi:** `train final` menolak lock/hash/alarm yang tidak valid, membatasi eksekusi satu kali per lock dengan marker, refit seluruh 31 kandidat per seri sampai `val_end` menggunakan parameter terkunci, dan mengevaluasi rekursif pada origin uji bersama baseline naive. Hasil metrik menggabungkan sensitivitas target imputasi dengan label status; keluaran CSV/JSON atomik dan tetap lokal/diabaikan Git.
+- **Hasil run final (2026-12-18):** 3 seri × 31 kandidat ML + naive; 151 origin × 7 horizon dan 1.057 pasangan per model/seri. Perbandingan kandidat terpilih pada MAE macro: Beras `RandomForest_rf_18` Rp60,48 vs naive Rp68,61 (lebih baik, skill 11,86%); Cabai `LinearRegression_Bstar` Rp2.759,92 vs Rp2.747,77 (setara, skill −0,44%); Telur `GradientBoosting_gb_03` Rp175,90 vs Rp192,91 (lebih baik, skill 8,82%). Evaluasi seluruh kandidat: Beras 28 lebih baik/3 setara; Cabai 30 lebih buruk/1 setara; Telur 20 lebih baik/11 setara. Label imputasi pada seluruh pasangan target uji adalah observed, jadi sensitivitas include/exclude imputasi identik.
+- **Artefak lokal:** `reports/final_evaluation_metrics.csv` (1.728 baris metrik; MAE/RMSE/MAPE/ME dalam Rp/kg, `n`, `n_mape`, skill dan kategori per horizon/macro/pooled) serta `reports/final_evaluation_summary.json` (status, hash, window, unit, klasifikasi semua kandidat). Run `20261217T222457003024Z`; jendela target uji `2026-07-07`–`2026-12-10`.
+- **Verifikasi:** `.venv` `python -m py_compile src/train.py`; `python -m pytest tests/integration/test_train_gates.py tests/unit/test_train_model_selection.py -q -p no:cacheprovider --basetemp=.pytest-t61-threaded-focused` — 6 passed; `git diff --check` berhasil. Audit keluaran memastikan 32 model/seri, 151 observasi per horizon/model, kedua sensitivitas, dan klasifikasi seluruh kandidat. Tidak ada tuning pasca-uji.
 
 ### T6.2 — Bootstrap blok untuk CI selisih MAE (opsional)
 - [ ] **T6.2** | **Prioritas:** Low | **Estimasi:** 0,75 jam | **Dependensi:** T6.1 | **Paralel:** Ya (dengan T6.5, T6.6)
