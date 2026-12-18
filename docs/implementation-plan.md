@@ -361,7 +361,7 @@ Pemetaan ke tujuan pengguna: pengumpulan/validasi/preprocessing = T1, T3; featur
 
 1. **`train final`** (menolak jalan jika belum terkunci atau `config_hash` berubah): latih ulang pada `target ≤ val_end` dengan hiperparameter terkunci → evaluasi rekursif pada origin uji untuk **semua kandidat** → tabel metrik per model × komoditas × horizon (MAE, RMSE, MAPE, ME; macro dan pooled; `n_h`), skill vs naive, kategori lebih baik/setara/lebih buruk, sensitivitas dengan/tanpa target imputasi. Bootstrap blok untuk CI selisih MAE vs naive **[BOLEH DIPANGKAS]**.
 2. Bila hasil uji jelek: **jangan menyetel ulang**. Laporkan. Bila ditemukan bug dan uji harus diulang, catat alasannya di `DECISIONS.md` (ml-spec §0 aturan 4).
-3. **Kebijakan artefak akhir (OML-03):** rekomendasi `refit_scope="all"` dengan `metrics_source="train+val_protocol"`; alternatif lebih ketat `train+val`. Metadata wajib menyatakan jujur model mana yang menghasilkan metrik **[KONFIRMASI KK-06]**.
+3. **Kebijakan artefak akhir (OML-03, final 2026-12-18):** pakai `refit_scope="train+val"` dan `metrics_source="train+val"`; artefak memakai refit terkunci yang sama dengan evaluasi T6.1 dan menyimpan identitas run sumber metrik. Keputusan pemilik proyek tercatat di `data/DECISIONS.md`.
 4. `artifacts.py`: `save_bundle` (validasi metadata → `joblib.dump` ke berkas sementara → sha256 + sidecar `.meta.json` → `os.replace` atomik → **verifikasi muat ulang di proses baru** membandingkan prediksi 7 hari → arsipkan versi lama ke `models/archive/` → entri `CHANGELOG.md`); `load_bundle` (jalur dari `series_id` tervalidasi, cek sha256, `bundle_format_version`, metadata lengkap, `feature_names` = `FEATURE_NAMES`, peringatan versi pustaka, `FrozenEstimator`, `n_jobs=1` untuk RF). Metadata gabungan data-spec §4.4 + ml-spec §11 + architecture §9.2.
 5. `train report`: `reports/evaluation_report.md` memuat 7 unsur ml-spec §15 (ringkasan data, tabel metrik, perbandingan naive, grafik, sensitivitas, keputusan pemilihan, keterbatasan) dan grafik `figures/`. Pilih contoh forecast 7 hari berdasarkan kuartil MAE, bukan yang tampak bagus.
 
@@ -490,7 +490,7 @@ Daftar OD/OML/OA lengkap ada di dokumen spesifikasi. Di bawah ini hanya yang **m
 | KK-03 | Menyetujui `ForecastSpec` (OA-01) | **DISETUJUI** (ml-spec v0.2; koreksi field `train_price_min/max` di v0.2.1; `data/DECISIONS.md` §4) | T2 |
 | KK-04 | Bentuk antarmuka pendaftaran berkas mentah/unduhan manual | Fungsi `register_raw_file()` + dipanggil `train prepare` | T3 |
 | KK-05 | Konfigurasi CV (`K`, panjang blok) bila data pendek | Tentukan setelah panjang data diketahui dan **sebelum** melihat hasil; turunkan `K` ke 3 bila perlu | Awal T5 |
-| KK-06 | Kebijakan artefak akhir (OML-03) | `refit_scope="all"` dengan `metrics_source` jujur | T6 |
+| KK-06 | Kebijakan artefak akhir (OML-03) | **DISETUJUI 2026-12-18:** `refit_scope="train+val"`, `metrics_source="train+val"`; lihat `data/DECISIONS.md` | Selesai |
 
 ### 14.2 Keputusan dari spesifikasi yang harus final pada tahap tertentu
 
